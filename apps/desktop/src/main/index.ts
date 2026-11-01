@@ -30,6 +30,13 @@ let updater: Updater;
 
 const dataFile = (name: string) => path.join(app.getPath('userData'), name);
 
+/** Importação em andamento por janela: a etapa atual e como cancelar. */
+interface ImportJob {
+  stage: string;
+  cancel: () => void;
+}
+const imports = new Map<number, ImportJob>();
+
 async function readJson<T>(file: string, fallback: T): Promise<T> {
   try {
     return JSON.parse(await fs.readFile(file, 'utf8')) as T;
@@ -323,14 +330,43 @@ function registerIpc() {
       target = r.filePaths[0];
     }
     // leitura e conversão numa thread separada: arquivos grandes não travam o aplicativo
+    if (imports.has(e.sender.id)) return { ok: false, error: 'Já há uma importação em andamento nesta janela.' };
+    const sender = e.sender;
     return new Promise((resolve) => {
-      const worker = createImportWorker({ workerData: { file: target } });
-      worker.once('message', (res) => {
+      const libraryFolder = path.join(app.getPath('documents'), 'Bibliotecas do Zaliel', 'Figma');
+      const worker = createImportWorker({ workerData: { file: target, libraryFolder } });
+      const job: ImportJob = {
+        stage: 'read',
+        cancel: () => {
+          finish({ ok: false, canceled: true });
+          void worker.terminate();
+        },
+      };
+      const finish = (res: unknown) => {
+        if (imports.get(sender.id) !== job) return;
+        imports.delete(sender.id);
         resolve(res);
+      };
+      imports.set(sender.id, job);
+      worker.on('message', (msg: { type?: string; stage?: string }) => {
+        if (msg?.type === 'progress') {
+          job.stage = msg.stage ?? job.stage;
+          if (!sender.isDestroyed()) sender.send('import-progress', msg);
+          return;
+        }
+        finish(msg);
         void worker.terminate();
       });
-      worker.once('error', (err) => resolve({ ok: false, error: String(err?.message ?? err) }));
+      worker.once('error', (err) => finish({ ok: false, error: String(err?.message ?? err) }));
+      worker.once('exit', () => finish({ ok: false, error: 'a importação parou sem terminar' }));
     });
+  });
+  // cancelar: a thread é encerrada (nada foi gravado ainda). Gravando as bibliotecas, não dá mais.
+  ipcMain.handle('import:cancel', (e) => {
+    const job = imports.get(e.sender.id);
+    if (!job || job.stage === 'libraries' || job.stage === 'open') return false;
+    job.cancel();
+    return true;
   });
   ipcMain.handle('file:pick-images', async (e) => {
     const r = await dialog.showOpenDialog(fromEvent(e), { title: 'Importar imagens', filters: [{ name: 'Imagens', extensions: ['png', 'jpg', 'jpeg', 'gif', 'webp', 'bmp', 'svg'] }], properties: ['openFile', 'multiSelections'] });
@@ -339,6 +375,10 @@ function registerIpc() {
     return Promise.all(r.filePaths.map(async (p) => ({ name: path.basename(p), mime: mime[path.extname(p).slice(1).toLowerCase()] ?? 'image/png', data: (await fs.readFile(p)).toString('base64') })));
   });
   ipcMain.handle('file:reveal', (_e, p: string) => shell.showItemInFolder(p));
+  // links do protótipo: só endereços da web e e-mail, abertos no navegador do sistema
+  ipcMain.handle('shell:open-link', async (_e, url: string) => {
+    if (typeof url === 'string' && /^(https?:\/\/|mailto:)/i.test(url.trim())) await shell.openExternal(url.trim());
+  });
 
   ipcMain.handle('recent:list', () => recentList());
   ipcMain.handle('recent:add', (_e, p: string, name: string) => addRecent(p, name));

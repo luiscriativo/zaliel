@@ -948,8 +948,8 @@ export function createAutomation(ed: Editor) {
     {
       name: 'document',
       title: 'Document',
-      description: 'Document and tab actions: new (optional name), open (path to a .zal file), save (saves to its path, or to "path"), save_as (path), close (discard:true to drop unsaved changes), list_tabs, switch_tab (tabId), rename (name), undo, redo.',
-      inputSchema: obj({ action: str('Action', { enum: ['new', 'open', 'save', 'save_as', 'close', 'list_tabs', 'switch_tab', 'rename', 'undo', 'redo'] }), path: str('File path (.zal)'), name: str('Document name'), tabId: str('Tab id'), discard: { type: 'boolean' } }, ['action']),
+      description: 'Document and tab actions: new (optional name), open (path to a .zal file), import (path to a .fig or .pen file: becomes a new unsaved document; Figma libraries become .zal library files), cancel_import (stops an import that is still reading or converting), save (saves to its path, or to "path"), save_as (path), close (discard:true to drop unsaved changes), list_tabs, switch_tab (tabId), rename (name), undo, redo.',
+      inputSchema: obj({ action: str('Action', { enum: ['new', 'open', 'import', 'cancel_import', 'save', 'save_as', 'close', 'list_tabs', 'switch_tab', 'rename', 'undo', 'redo'] }), path: str('File path (.zal; .fig or .pen for import)'), name: str('Document name'), tabId: str('Tab id'), discard: { type: 'boolean' } }, ['action']),
       run: async (a) => {
         const action = String(a.action);
         switch (action) {
@@ -964,6 +964,20 @@ export function createAutomation(ed: Editor) {
             await ed.openPath(String(a.path));
             if (ed.doc === before || ed.home) throw new SpecError(`não foi possível abrir ${a.path}`);
             return { ok: true, name: ed.doc.name, pages: ed.doc.pages.length };
+          }
+          case 'import': {
+            if (!a.path) throw new SpecError('informe "path"');
+            const before = ed.doc;
+            await ed.importDesign(String(a.path));
+            if (ed.doc === before) throw new SpecError(`não foi possível importar ${a.path}`);
+            const r = ed.lastImport;
+            return { ok: true, name: ed.doc.name, pages: ed.doc.pages.length, layers: r?.counts.total, libraries: r?.libraries ?? [], warnings: r?.warnings ?? [], timings: r?.timings };
+          }
+          case 'cancel_import': {
+            if (!ed.importing) throw new SpecError('não há importação em andamento');
+            if (!ed.importCancelable) throw new SpecError('a importação já está gravando e não pode mais ser cancelada');
+            await ed.cancelImport();
+            return { ok: true };
           }
           case 'save':
           case 'save_as': {

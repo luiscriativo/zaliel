@@ -1,7 +1,7 @@
 // O que o editor precisa do "sistema" (arquivos, janelas, menus).
 // O app desktop implementa isto pelo preload do Electron; outro ambiente
 // pode implementar do jeito dele sem mudar o editor.
-import type { ImportResult } from '@zaliel/core';
+import type { ImportProgress, ImportResult } from '@zaliel/core';
 
 export interface RecentFile {
   path: string;
@@ -104,7 +104,11 @@ export interface Platform {
   pickLibrary(): Promise<{ path: string; text: string } | null>;
   pickImages(): Promise<ImportedImage[]>;
   /** Escolhe (ou lê, com `path`) um arquivo de outro programa para importar. */
-  importDesign(path?: string): Promise<{ ok: true; payload: ImportPayload } | { ok: false; error: string } | null>;
+  importDesign(path?: string): Promise<{ ok: true; payload: ImportPayload } | { ok: false; error?: string; canceled?: boolean } | null>;
+  /** Abre um link no navegador (protótipo). Opcional. */
+  openLink?(url: string): Promise<void>;
+  /** Cancela a importação em andamento (false: já está gravando e não dá mais). Opcional: só no app desktop. */
+  cancelImport?(): Promise<boolean>;
   recent(): Promise<RecentFile[]>;
   addRecent(path: string, name: string): Promise<void>;
   removeRecent(path: string): Promise<void>;
@@ -121,6 +125,8 @@ export interface Platform {
   on(event: 'open-path', cb: (path: string) => void): () => void;
   on(event: 'close-requested', cb: () => void): () => void;
   on(event: 'update', cb: (s: UpdateStatus) => void): () => void;
+  /** Andamento da importação feita fora da janela. */
+  on(event: 'import-progress', cb: (p: ImportProgress) => void): () => void;
   confirmClose(): void;
   /** Automação local (opcional: só existe no app desktop). */
   automation?: {

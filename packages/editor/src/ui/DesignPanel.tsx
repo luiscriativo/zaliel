@@ -17,6 +17,10 @@ import { LayoutGridSection } from './GridSection';
 import { PrototypePanel } from './PrototypePanel';
 import { LocalStyles, StyleButton, StyleRow, linkedStyle } from './Styles';
 
+const MASKS: { value: 'none' | 'alpha' | 'outline' | 'luminance'; label: string }[] = [
+  { value: 'alpha', label: 'Pela transparência' }, { value: 'outline', label: 'Só a forma' }, { value: 'luminance', label: 'Pela luminância' }, { value: 'none', label: 'Sem máscara' },
+];
+
 const BLENDS: { value: BlendMode; label: string }[] = [
   { value: 'normal', label: 'Normal' }, { value: 'multiply', label: 'Multiplicar' }, { value: 'screen', label: 'Tela' }, { value: 'overlay', label: 'Sobrepor' },
   { value: 'darken', label: 'Escurecer' }, { value: 'lighten', label: 'Clarear' }, { value: 'color-dodge', label: 'Subexposição de cor' }, { value: 'color-burn', label: 'Superexposição de cor' },
@@ -224,6 +228,12 @@ function NodeSections({ nodes }: { nodes: SceneNode[] }) {
           <NumberField lead={<Scan size={11} />} title="Opacidade" unit="%" min={0} max={100} value={common(nodes.map((n) => Math.round((n.opacity ?? 1) * 100)))} onChange={(v, o) => ed.setProp(ids, 'opacity', v >= 100 ? undefined : v / 100, o.merge)} />
           <Select value={common(nodes.map((n) => n.blendMode ?? 'normal'))} options={BLENDS} onChange={(v) => set('blendMode')(v === 'normal' ? undefined : v)} title="Mesclagem" />
         </div>
+        {nodes.some((n) => n.mask) && (
+          <div className="grid2" style={{ marginTop: 8 }}>
+            <span className="muted" style={{ alignSelf: 'center' }}>Máscara</span>
+            <Select value={common(nodes.map((n) => n.mask ?? 'none'))} options={MASKS} onChange={(v) => set('mask')(v === 'none' ? undefined : v)} title="Como a máscara recorta as camadas acima dela" />
+          </div>
+        )}
       </Section>
 
       {texts.length === nodes.length && <TextSection nodes={texts} />}
@@ -450,6 +460,9 @@ function AutoLayoutSection({ nodes }: { nodes: ContainerNode[] }) {
             <button className="btn small ghost" onClick={() => setPadSplit(!padSplit)}>{padSplit ? 'Margens simples' : 'Margens individuais'}</button>
             <span className="grow" />
             {L.direction === 'horizontal' && <Check checked={L.align === 'baseline'} onChange={(v) => setL({ align: v ? 'baseline' : 'start' })} label="Linha de base" />}
+          </div>
+          <div className="row" style={{ marginTop: 6 }} title="Empilhamento: a primeira camada da lista fica por cima das seguintes">
+            <Check checked={!!L.reverseZIndex} onChange={(v) => setL({ reverseZIndex: v || undefined })} label="Primeira camada por cima" />
           </div>
         </>
       )}

@@ -1,5 +1,5 @@
 // Descobrir o que está embaixo do cursor (respeitando rotação, clip e instâncias).
-import { apply, invert, multiply, nodeMatrix, rectsIntersect, IDENTITY, type Mat, type Point, type Rect, type SceneNode } from '@zaliel/core';
+import { apply, invert, multiply, nodeMatrix, paintOrder, rectsIntersect, IDENTITY, type Mat, type Point, type Rect, type SceneNode } from '@zaliel/core';
 import type { Editor } from '../editor';
 
 /** Caminho de ids do nó mais externo até o mais interno que contém o ponto. */
@@ -14,7 +14,8 @@ export function hitPath(editor: Editor, p: Point, tolerance: number): string[] {
       const local = apply(invert(m), p);
       const inside = local.x >= -tolerance && local.y >= -tolerance && local.x <= n.width + tolerance && local.y <= n.height + tolerance;
       // operação booleana aparece como um caminho só, mas as formas de dentro continuam clicáveis
-      const kids = raw.type === 'boolean' ? raw.children : 'children' in n ? n.children : [];
+      // na ordem do desenho: quem aparece por cima é encontrado primeiro
+      const kids = raw.type === 'boolean' ? raw.children : paintOrder(n);
       if (kids.length) {
         const clips = 'children' in n && n.type !== 'group' && n.clip;
         if (!clips || inside) {

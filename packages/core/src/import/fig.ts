@@ -7,10 +7,15 @@ import type {
   Constraints,
   ContainerNode,
   Effect,
+  Expr,
+  ExprOp,
   InstanceNode,
   InstanceOverride,
   Interaction,
+  InteractionStep,
   LayoutGrid,
+  LinkedLibrary,
+  OverlayPosition,
   Page,
   Paint,
   PathNode,
@@ -27,11 +32,14 @@ import type {
   VariableValue,
 } from '../types';
 import { decodeMessage, decodeSchema, type KiwiValue } from './kiwi';
-import { bakePath, countNodes, imageMime, makeAsset, newDocument, placement, rgbaHex, r2, weightFromStyle, Warnings, type ImportResult } from './common';
+import { bakePath, countNodes, imageMime, makeAsset, newDocument, placement, rgbaHex, r2, weightFromStyle, Warnings, type FigmaLibraryInfo, type ImportResult, type ProgressFn } from './common';
+import { walk } from '../document';
+import { hashText } from '../file';
 import { invert, parseHex, toHex } from '../util';
 import { normalizeRuns, type RunAttrs } from '../text';
 import { variantName } from '../components';
 import { textStyleOf } from '../styles';
+import { eachStep } from '../prototype';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 type N = Record<string, any>;
@@ -100,6 +108,7 @@ export function readFigContainer(bytes: Uint8Array, z: Decompressors, readZip: (
 // ── Conversão ────────────────────────────────────────────────────────────────
 
 const key = (g: any): string => (g ? `${g.sessionID}:${g.localID}` : '');
+const r4 = (v: number) => Math.round(v * 10000) / 10000;
 const BLEND: Record<string, BlendMode> = {
   NORMAL: 'normal', PASS_THROUGH: 'normal', MULTIPLY: 'multiply', SCREEN: 'screen', OVERLAY: 'overlay', DARKEN: 'darken', LIGHTEN: 'lighten',
   COLOR_DODGE: 'color-dodge', LINEAR_DODGE: 'color-dodge', COLOR_BURN: 'color-burn', LINEAR_BURN: 'color-burn', HARD_LIGHT: 'hard-light', SOFT_LIGHT: 'soft-light',
@@ -112,6 +121,48 @@ const TRANSITIONS: Record<string, Transition> = {
   SLIDE_FROM_RIGHT: 'slide-left', SLIDE_FROM_LEFT: 'slide-right', SLIDE_FROM_BOTTOM: 'slide-up', SLIDE_FROM_TOP: 'slide-down',
   PUSH_FROM_RIGHT: 'slide-left', PUSH_FROM_LEFT: 'slide-right', PUSH_FROM_BOTTOM: 'slide-up', PUSH_FROM_TOP: 'slide-down',
   MOVE_FROM_RIGHT: 'slide-left', MOVE_FROM_LEFT: 'slide-right', MOVE_FROM_BOTTOM: 'slide-up', MOVE_FROM_TOP: 'slide-down',
+};
+// campos de um estilo de texto do Figma que valem para a camada ligada a ele
+const TEXT_STYLE_FIELDS = ['fontName', 'fontSize', 'lineHeight', 'letterSpacing', 'textCase', 'textDecoration', 'paragraphSpacing', 'leadingTrim'];
+
+// campos de override que mudam o estilo do texto, o auto layout, os cantos e o contorno
+const TEXT_KEYS = ['fontSize', 'fontName', 'letterSpacing', 'lineHeight', 'textAlignHorizontal', 'textAlignVertical', 'textDecoration', 'textCase', 'maxLines', 'textTruncation'];
+const LAYOUT_KEYS = ['stackMode', 'stackSpacing', 'stackHorizontalPadding', 'stackVerticalPadding', 'stackPaddingRight', 'stackPaddingBottom', 'stackPrimaryAlignItems', 'stackCounterAlignItems', 'stackWrap', 'stackCounterSpacing', 'stackReverseZIndex'];
+const RADIUS_KEYS = ['cornerRadius', 'rectangleCornerRadiiIndependent', 'rectangleTopLeftCornerRadius', 'rectangleTopRightCornerRadius', 'rectangleBottomRightCornerRadius', 'rectangleBottomLeftCornerRadius'];
+const STROKE_KEYS = ['strokeWeight', 'strokeAlign', 'borderStrokeWeightsIndependent', 'borderTopWeight', 'borderRightWeight', 'borderBottomWeight', 'borderLeftWeight'];
+
+// valor de um campo que o conversor omite quando é o padrão (o override precisa dele explícito)
+const DEFAULTS: Record<string, unknown> = { align: 'left', verticalAlign: 'top', decoration: 'none', case: 'none', italic: false, letterSpacing: 0, maxLines: 0, wrap: false, crossGap: 0 };
+
+/** Campos de `after` diferentes de `before` (undefined se nada mudou). */
+function changed<T extends object>(before: T, after: T): Partial<T> | undefined {
+  const out: Partial<T> = {};
+  for (const k of new Set([...Object.keys(before), ...Object.keys(after)]) as Set<keyof T>) {
+    if (JSON.stringify(before[k]) === JSON.stringify(after[k])) continue;
+    const v = after[k] === undefined ? DEFAULTS[k as string] : after[k];
+    if (v !== undefined) out[k] = v as T[keyof T];
+  }
+  return Object.keys(out).length ? out : undefined;
+}
+
+// gatilhos do Figma → Zaliel (mouse down/up viram pressionar/clicar)
+const TRIGGERS: Record<string, Interaction['trigger']> = {
+  ON_CLICK: 'click', ON_PRESS: 'press', ON_HOVER: 'hover', MOUSE_ENTER: 'mouse-enter', MOUSE_LEAVE: 'mouse-leave',
+  AFTER_TIMEOUT: 'after-delay', MOUSE_DOWN: 'press', MOUSE_UP: 'click', DRAG: 'drag',
+};
+// id que o Figma usa para "nenhum destino"
+const NO_NODE = 4294967295;
+// funções das expressões de variáveis do Figma → Zaliel
+const EXPR_OPS: Record<string, ExprOp> = {
+  ADDITION: 'add', SUBTRACTION: 'subtract', MULTIPLICATION: 'multiply', DIVISION: 'divide', EQUALS: 'equals', NOT_EQUAL: 'not-equals',
+  LESS_THAN: 'less', LESS_THAN_OR_EQUAL: 'less-equal', GREATER_THAN: 'greater', GREATER_THAN_OR_EQUAL: 'greater-equal',
+  AND: 'and', OR: 'or', NOT: 'not', NEGATE: 'negate', IS_TRUTHY: 'truthy', STRINGIFY: 'text',
+};
+// propriedades com variável ligada (variableConsumptionMap) que a apresentação acompanha
+const BIND_FIELDS: Record<string, string> = { VISIBLE: 'visible', TEXT_DATA: 'text', WIDTH: 'width', HEIGHT: 'height' };
+const OVERLAY_POSITION: Record<string, OverlayPosition> = {
+  CENTER: 'center', TOP_LEFT: 'top-left', TOP_CENTER: 'top', TOP_RIGHT: 'top-right', LEFT: 'left', RIGHT: 'right',
+  BOTTOM_LEFT: 'bottom-left', BOTTOM_CENTER: 'bottom', BOTTOM_RIGHT: 'bottom-right',
 };
 
 /** Caminho SVG a partir de um blob de comandos de geometria (comando + floats LE). */
@@ -177,14 +228,18 @@ export const FIG_SKIP = [
 ];
 
 /** Converte um .fig já separado (veja `readFigContainer`) num documento do Zaliel. */
-export function figToDocument(input: FigContainer, name: string): ImportResult {
+export function figToDocument(input: FigContainer, name: string, progress?: ProgressFn): ImportResult {
+  progress?.({ stage: 'decode' });
   const schema = decodeSchema(input.schema);
   const msg = decodeMessage(schema, input.data, 'Message', FIG_SKIP) as N;
-  return convertMessage(msg, input.images, name, input.background);
+  return convertMessage(msg, input.images, name, input.background, progress);
 }
 
-export function convertMessage(msg: N, images: Record<string, Uint8Array>, name: string, background?: string): ImportResult {
+export function convertMessage(msg: N, images: Record<string, Uint8Array>, name: string, background?: string, progress?: ProgressFn): ImportResult {
   const warn = new Warnings();
+  // camada sendo convertida: cada aviso guarda onde aconteceu (para localizar depois)
+  let currentNode: string | undefined;
+  const note = (text: string) => warn.add(text, currentNode);
   const fonts = new Set<string>();
   const counts: Record<string, number> = {};
   const blobs: Uint8Array[] = ((msg.blobs ?? []) as N[]).map((b) => b.bytes as Uint8Array);
@@ -206,15 +261,73 @@ export function convertMessage(msg: N, images: Record<string, Uint8Array>, name:
   for (const n of all) if (typeof n.key === 'string') byAssetKey.set(n.key, key(n.guid));
   const refId = (r: any): string | undefined => (r?.guid ? key(r.guid) : r?.assetRef?.key ? byAssetKey.get(r.assetRef.key) : undefined);
 
+  // ── Bibliotecas externas ──
+  // O Figma guarda dentro do arquivo uma cópia dos componentes e variáveis de bibliotecas que ele usa.
+  // Cada cópia traz o id que tem no arquivo de origem (publishID; overrideKey nas camadas de dentro):
+  // com ele os ids ficam iguais em todos os arquivos que usam a mesma biblioteca.
+  const ids = new Map<string, string>(); // guid → id no Zaliel (só o que muda)
+  const symbolLib = new Map<string, string>(); // guid do componente → chave da biblioteca
+  const libIdOf = (lk: string) => `figma-${lk.replace(/^lk-/, '').slice(0, 16)}`;
+  // cópias de versões diferentes do mesmo componente recebem o mesmo id (fica a mais nova, veja abaixo)
+  const assignLib = (n: N, lk: string, src: any) => {
+    const tag = lk.replace(/^lk-/, '').slice(0, 8);
+    ids.set(key(n.guid), src ? `${tag}~${key(src)}` : `${tag}~g${key(n.guid)}`);
+  };
+  const libDescendants = (n: N, lk: string) => {
+    for (const c of childrenOf(n)) {
+      if (c.sourceLibraryKey === lk && c.publishID) assignLib(c, lk, c.publishID);
+      else assignLib(c, lk, c.overrideKey);
+      if (c.type === 'SYMBOL') symbolLib.set(key(c.guid), lk);
+      libDescendants(c, lk);
+    }
+  };
+  for (const n of all) {
+    const lk = n.sourceLibraryKey as string | undefined;
+    if (!lk) continue;
+    if (n.type === 'VARIABLE' || n.type === 'VARIABLE_SET') assignLib(n, lk, n.publishID);
+    else if ((n.type === 'SYMBOL' || n.type === 'FRAME') && !byId.get(key(n.parentIndex?.guid))?.sourceLibraryKey) {
+      assignLib(n, lk, n.publishID);
+      if (n.type === 'SYMBOL') symbolLib.set(key(n.guid), lk);
+      libDescendants(n, lk);
+    }
+  }
+  const nid = (guid: string) => ids.get(guid) ?? guid;
+  /** Biblioteca de um componente (pelo guid); undefined = componente do próprio arquivo. */
+  const libOfSymbol = (guid: string) => {
+    const lk = symbolLib.get(guid);
+    return lk ? libIdOf(lk) : undefined;
+  };
+  // biblioteca da camada que está sendo convertida (as instâncias de dentro não repetem a própria biblioteca)
+  let convertingLib: string | undefined;
+  const instanceLib = (guid: string) => {
+    const lib = libOfSymbol(guid);
+    return lib && lib !== convertingLib ? lib : undefined;
+  };
+
   // ── Variáveis ──
   const collections = new Map<string, VariableCollection>();
+  const collectionLib = new Map<VariableCollection, string>(); // coleção → chave da biblioteca de origem
   for (const n of all) {
     if (n.type !== 'VARIABLE_SET') continue;
     const modes = ((n.variableSetModes ?? []) as N[]).map((m) => ({ id: key(m.id), name: String(m.name ?? 'Modo') }));
     if (!modes.length) modes.push({ id: 'padrao', name: 'Padrão' });
-    collections.set(key(n.guid), { id: key(n.guid), name: n.name || 'Variáveis', modes, defaultMode: modes[0].id, variables: [] });
+    // cópias da mesma coleção de biblioteca (versões diferentes) viram uma só
+    const same = [...collections.values()].find((c) => c.id === nid(key(n.guid)));
+    if (same) {
+      for (const m of modes) if (!same.modes.some((x) => x.id === m.id)) same.modes.push(m);
+      collections.set(key(n.guid), same);
+      continue;
+    }
+    const col: VariableCollection = { id: nid(key(n.guid)), name: n.name || 'Variáveis', modes, defaultMode: modes[0].id, variables: [] };
+    collections.set(key(n.guid), col);
+    if (n.sourceLibraryKey) collectionLib.set(col, n.sourceLibraryKey);
   }
   const variableIds = new Set<string>();
+  const variableVersion = new Map<string, number[]>();
+  const varRef = (r: any) => {
+    const g = refId(r);
+    return g ? nid(g) : undefined;
+  };
   for (const n of all) {
     if (n.type !== 'VARIABLE') continue;
     const setId = refId(n.variableSetID);
@@ -226,7 +339,7 @@ export function convertMessage(msg: N, images: Record<string, Uint8Array>, name:
       const val = e.variableData?.value ?? {};
       let out: VariableValue | undefined;
       if (val.alias) {
-        const a = refId(val.alias);
+        const a = varRef(val.alias);
         if (a) out = { alias: a };
       } else if (val.colorValue) out = rgbaHex(val.colorValue);
       else if (typeof val.floatValue === 'number') out = r2(val.floatValue);
@@ -237,8 +350,21 @@ export function convertMessage(msg: N, images: Record<string, Uint8Array>, name:
     if (!Object.keys(values).length) continue;
     // modo padrão sempre preenchido
     if (!(col.defaultMode in values)) values[col.defaultMode] = Object.values(values)[0];
-    col.variables.push({ id: key(n.guid), name: n.name || 'variável', type, values } as Variable);
-    variableIds.add(key(n.guid));
+    const v = { id: nid(key(n.guid)), name: n.name || 'variável', type, values } as Variable;
+    // versões diferentes da mesma variável de biblioteca: fica a mais nova
+    const ver = (/^(\d+):(\d+)$/.exec(String(n.version ?? '')) ?? [0, 0, 0]).slice(1).map(Number);
+    const at = col.variables.findIndex((x) => x.id === v.id);
+    if (at >= 0) {
+      const old = variableVersion.get(v.id) ?? [0, 0];
+      if (ver[0] > old[0] || (ver[0] === old[0] && ver[1] > old[1])) {
+        col.variables[at] = v;
+        variableVersion.set(v.id, ver);
+      }
+      continue;
+    }
+    col.variables.push(v);
+    variableVersion.set(v.id, ver);
+    variableIds.add(v.id);
   }
 
   // ── Imagens ──
@@ -264,7 +390,7 @@ export function convertMessage(msg: N, images: Record<string, Uint8Array>, name:
     switch (p.type) {
       case 'SOLID': {
         const out: Paint = { type: 'solid', color: rgbaHex(p.color), ...common } as Paint;
-        const v = colorAlias ? refId(p.colorVar?.value?.alias) : undefined;
+        const v = colorAlias ? varRef(p.colorVar?.value?.alias) : undefined;
         if (v && variableIds.has(v)) (out as Extract<Paint, { type: 'solid' }>).variable = v;
         return out;
       }
@@ -278,20 +404,25 @@ export function convertMessage(msg: N, images: Record<string, Uint8Array>, name:
         const linear = p.type === 'GRADIENT_LINEAR';
         const handles = linear ? { from: at(0, 0.5), to: at(1, 0.5) } : { from: at(0.5, 0.5), to: at(1, 0.5) };
         const stops = ((p.stops ?? []) as N[]).map((s) => ({ offset: r2((s.position ?? 0) * 1000) / 1000, color: rgbaHex(s.color) }));
-        if (p.type === 'GRADIENT_DIAMOND') warn.add('Gradientes em losango viraram radiais');
+        if (p.type === 'GRADIENT_DIAMOND') note('Gradientes em losango viraram radiais');
         return { type: linear ? 'linear' : p.type === 'GRADIENT_ANGULAR' ? 'angular' : 'radial', stops, handles, ...common } as Paint;
       }
       case 'IMAGE': {
         const asset = assetFor(p.image?.hash);
         if (!asset) {
-          warn.add('Imagens que não estavam guardadas no arquivo ficaram de fora');
+          note('Imagens que não estavam guardadas no arquivo ficaram de fora');
           return null;
         }
         const mode = p.imageScaleMode === 'FIT' ? 'fit' : p.imageScaleMode === 'TILE' ? 'tile' : p.imageScaleMode === 'STRETCH' ? 'stretch' : 'fill';
-        return { type: 'image', asset, scaleMode: mode, ...common } as Paint;
+        // "Crop" do Figma: STRETCH com matriz que leva a caixa (0..1) para a parte da imagem que aparece
+        const t = p.transform;
+        const crop = mode === 'stretch' && t && !t.m01 && !t.m10 && t.m00 > 0 && t.m11 > 0 && (t.m00 !== 1 || t.m11 !== 1 || Math.abs(t.m02) > 1e-6 || Math.abs(t.m12) > 1e-6)
+          ? { x: r4(t.m02), y: r4(t.m12), width: r4(t.m00), height: r4(t.m11) }
+          : undefined;
+        return { type: 'image', asset, scaleMode: mode, ...(crop ? { crop } : {}), ...common } as Paint;
       }
       default:
-        if (p.type) warn.add(`Pinturas do tipo ${String(p.type).toLowerCase()} foram ignoradas`);
+        if (p.type) note(`Pinturas do tipo ${String(p.type).toLowerCase()} foram ignoradas`);
         return null;
     }
   };
@@ -343,6 +474,28 @@ export function convertMessage(msg: N, images: Record<string, Uint8Array>, name:
     return id && styles.some((s) => s.id === id) ? id : undefined;
   };
 
+  /**
+   * O Figma desenha pelo estilo ligado, não pela cópia guardada na camada (que pode estar
+   * desatualizada): os campos do estilo valem por cima. Estilos que não vieram no arquivo deixam a cópia.
+   */
+  const styleNode = (r: any): N | undefined => {
+    const id = refId(r);
+    const s = id ? byId.get(id) : undefined;
+    return s?.styleType ? s : undefined;
+  };
+  const withStyles = (n: N): N => {
+    let out = n;
+    const fill = styleNode(n.styleIdForFill);
+    if (fill?.fillPaints) out = { ...out, fillPaints: fill.fillPaints };
+    const stroke = styleNode(n.styleIdForStrokeFill);
+    if (stroke?.fillPaints) out = { ...out, strokePaints: stroke.fillPaints };
+    const effect = styleNode(n.styleIdForEffect);
+    if (effect?.effects) out = { ...out, effects: effect.effects };
+    const text = styleNode(n.styleIdForText);
+    if (text) for (const k of TEXT_STYLE_FIELDS) if (text[k] !== undefined) out = { ...out, [k]: text[k] };
+    return out;
+  };
+
   function textStyle(n: N): TextStyle {
     const size = n.fontSize ?? 12;
     const st: TextStyle = { family: n.fontName?.family || 'Inter', weight: weightFromStyle(n.fontName?.style), size: r2(size) };
@@ -362,6 +515,13 @@ export function convertMessage(msg: N, images: Record<string, Uint8Array>, name:
     if (n.textDecoration === 'STRIKETHROUGH') st.decoration = 'strikethrough';
     const kase = { UPPER: 'upper', LOWER: 'lower', TITLE: 'title' }[n.textCase as string];
     if (kase) st.case = kase as TextStyle['case'];
+    // “Truncate text”: corta com reticências no limite de linhas ou, sem limite, no que cabe na altura da caixa
+    if (n.textTruncation === 'ENDING') {
+      const line = typeof st.lineHeight === 'number' ? st.lineHeight : st.size * 1.2;
+      const fit = n.textAutoResize === 'HEIGHT' || n.textAutoResize === 'WIDTH_AND_HEIGHT' ? 0 : Math.max(1, Math.floor(((n.size?.y ?? line) + 1) / line));
+      const lines = n.maxLines > 0 ? n.maxLines : fit;
+      if (lines > 0) st.maxLines = lines;
+    }
     return st;
   }
 
@@ -404,7 +564,7 @@ export function convertMessage(msg: N, images: Record<string, Uint8Array>, name:
         const c = parseHex(solid.color);
         a.color = toHex({ ...c, a: c.a * (solid.opacity ?? 1) });
       }
-      if (list.some((p) => p.type !== 'solid')) warn.add('Trechos de texto com degradê ou imagem ficaram com cor sólida');
+      if (list.some((p) => p.type !== 'solid')) note('Trechos de texto com degradê ou imagem ficaram com cor sólida');
     }
     return a;
   }
@@ -425,7 +585,10 @@ export function convertMessage(msg: N, images: Record<string, Uint8Array>, name:
       const iv = d.initialValue ?? {};
       if (d.type === 'BOOL') out.push({ id, name: d.name, type: 'boolean', default: iv.boolValue !== false });
       else if (d.type === 'TEXT') out.push({ id, name: d.name, type: 'text', default: iv.textValue?.characters ?? '' });
-      else if (d.type === 'INSTANCE_SWAP' && iv.guidValue) out.push({ id, name: d.name, type: 'swap', default: key(iv.guidValue) });
+      else if (d.type === 'INSTANCE_SWAP' && iv.guidValue) {
+        const lib = instanceLib(key(iv.guidValue));
+        out.push({ id, name: d.name, type: 'swap', default: nid(key(iv.guidValue)), ...(lib ? { library: lib } : {}) });
+      }
     }
     return out.length ? out : undefined;
   };
@@ -446,20 +609,21 @@ export function convertMessage(msg: N, images: Record<string, Uint8Array>, name:
     overrideMaps.set(symbolId, m);
     return m;
   };
-  const overridePath = (symbolId: string, guids: N[]): string | null => {
-    const ids: string[] = [];
+  /** Caminho do override: guids das camadas (no arquivo) e o mesmo caminho com os ids do Zaliel. */
+  const overridePath = (symbolId: string, guids: N[]): { last: string; path: string } | null => {
+    const found: string[] = [];
     let cur = symbolId;
     for (let i = 0; i < guids.length; i++) {
       const id = overrideMap(cur).get(key(guids[i]));
       if (!id) return null;
-      ids.push(id);
+      found.push(id);
       const n = byId.get(id);
       if (i < guids.length - 1) {
         if (n?.type !== 'INSTANCE') return null;
         cur = key(n.symbolData?.symbolID);
       }
     }
-    return ids.join('/');
+    return { last: found[found.length - 1], path: found.map(nid).join('/') };
   };
 
   // ── Nós ──
@@ -468,9 +632,9 @@ export function convertMessage(msg: N, images: Record<string, Uint8Array>, name:
   const base = (n: N, w: number, h: number, parentLayout: boolean): Partial<SceneNode> & { x: number; y: number; width: number; height: number } => {
     const t = n.transform ?? { m00: 1, m01: 0, m02: 0, m10: 0, m11: 1, m12: 0 };
     const pl = placement([t.m00, t.m10, t.m01, t.m11, t.m02, t.m12], w, h);
-    if (pl.flipped && n.type !== 'VECTOR' && n.type !== 'BOOLEAN_OPERATION') warn.add('Camadas espelhadas aparecem sem o espelhamento');
     const out: Partial<SceneNode> & { x: number; y: number; width: number; height: number } = { x: pl.x, y: pl.y, width: r2(w), height: r2(h) };
     if (pl.rotation) out.rotation = pl.rotation;
+    if (pl.flipped) out.flipX = true; // vetores levam o espelhamento para o desenho (veja pathFrom)
     if (n.visible === false) out.visible = false;
     if (n.locked) out.locked = true;
     if (typeof n.opacity === 'number' && n.opacity < 1) out.opacity = r2(n.opacity * 1000) / 1000;
@@ -490,6 +654,8 @@ export function convertMessage(msg: N, images: Record<string, Uint8Array>, name:
       if (slot) refs[slot] = propId(r.defID);
     }
     if (Object.keys(refs).length) out.propRefs = refs;
+    const bound = bindingsOf(n.variableConsumptionMap);
+    if (bound) out.bindings = bound;
     return out;
   };
 
@@ -528,6 +694,8 @@ export function convertMessage(msg: N, images: Record<string, Uint8Array>, name:
       L.wrap = true;
       if (typeof n.stackCounterSpacing === 'number') L.crossGap = r2(n.stackCounterSpacing);
     }
+    // empilhamento "primeiro por cima"
+    if (n.stackReverseZIndex) L.reverseZIndex = true;
     return L;
   };
 
@@ -536,7 +704,8 @@ export function convertMessage(msg: N, images: Record<string, Uint8Array>, name:
     const pl = parent ? layoutOf(parent) : undefined;
     let horizontal: 'fixed' | 'hug' | 'fill' = 'fixed', vertical: 'fixed' | 'hug' | 'fill' = 'fixed';
     if (own) {
-      const hugPrimary = n.stackPrimarySizing === 'RESIZE_TO_FIT' || n.stackPrimarySizing === 'RESIZE_TO_FIT_WITH_IMPLICIT_SIZE';
+      // no eixo principal, sem o campo = abraçar o conteúdo (é o padrão do Figma; só "fixo" vem gravado)
+      const hugPrimary = n.stackPrimarySizing !== 'FIXED';
       const hugCounter = n.stackCounterSizing === 'RESIZE_TO_FIT' || n.stackCounterSizing === 'RESIZE_TO_FIT_WITH_IMPLICIT_SIZE';
       if (own.direction === 'horizontal') {
         if (hugPrimary) horizontal = 'hug';
@@ -580,18 +749,30 @@ export function convertMessage(msg: N, images: Record<string, Uint8Array>, name:
   };
 
   function convert(n: N, parent: N | null): SceneNode | null {
+    const prev = currentNode;
+    currentNode = nid(key(n.guid));
+    try {
+      return convertNode(n, parent);
+    } finally {
+      currentNode = prev;
+    }
+  }
+
+  function convertNode(raw: N, parent: N | null): SceneNode | null {
+    const n = withStyles(raw);
     const type = n.type as string;
     if (n.styleType || ['VARIABLE', 'VARIABLE_SET', 'SLICE'].includes(type)) return null;
     counts[type] = (counts[type] ?? 0) + 1;
     const w = n.size?.x ?? 0, h = n.size?.y ?? 0;
     const parentLayout = !!(parent && layoutOf(parent));
-    const id = key(n.guid);
+    const id = nid(key(n.guid));
     const nm = (n.name as string) || type.toLowerCase();
     const b = base(n, w, h, parentLayout);
     const fills = paints(n.fillPaints);
     const st = strokes(n);
-    if (n.mask) warn.add('Máscaras foram ocultadas (o conteúdo aparece sem o recorte)');
-    const common = { id, name: nm, ...b, ...(fills.length ? { fills } : {}), ...(st ? { strokes: st } : {}), ...(n.mask ? { visible: false } : {}) } as SceneNode;
+    // máscara: recorta as camadas acima dela no mesmo pai (alfa, só a forma ou pela luminância)
+    const mask = n.mask ? (n.maskType === 'LUMINANCE' ? 'luminance' : n.maskType === 'OUTLINE' ? 'outline' : 'alpha') : undefined;
+    const common = { id, name: nm, ...b, ...(fills.length ? { fills } : {}), ...(st ? { strokes: st } : {}), ...(mask ? { mask } : {}) } as SceneNode;
     const proto = interactions(n);
     if (proto) common.interactions = proto;
     const sizing = sizingOf(n, parent, layoutOf(n));
@@ -620,6 +801,9 @@ export function convertMessage(msg: N, images: Record<string, Uint8Array>, name:
           const defs = propDefs(n);
           if (defs) out.properties = defs;
           if (n.symbolDescription || n.description) out.description = String(n.symbolDescription ?? n.description).slice(0, 2000);
+          // versão publicada na biblioteca de origem: decide qual cópia fica ao juntar arquivos
+          const v = n.sourceLibraryKey ? n.sharedSymbolVersion ?? n.version : undefined;
+          if (typeof v === 'string' && v) out.meta = { figmaVersion: v };
         }
         if (kind === 'component' && parent && byId.get(key(parent.guid)) && parentIsSet(parent)) {
           out.variant = variantOf(nm);
@@ -629,26 +813,66 @@ export function convertMessage(msg: N, images: Record<string, Uint8Array>, name:
       }
       case 'INSTANCE': {
         const sid = key(n.symbolData?.symbolID);
-        if (!byId.has(sid)) warn.add('Instâncias de componentes que não vieram no arquivo aparecem como “componente ausente”');
-        const out = { ...common, type: 'instance', componentId: sid } as InstanceNode;
+        if (!byId.has(sid)) note('Instâncias de componentes que não vieram no arquivo aparecem como “componente ausente”');
+        const out = { ...common, type: 'instance', componentId: nid(sid) } as InstanceNode;
+        const lib = instanceLib(sid);
+        if (lib) out.library = lib;
         const ov: Record<string, InstanceOverride> = {};
-        for (const o of (n.symbolData?.symbolOverrides ?? []) as N[]) {
+        for (const raw of (n.symbolData?.symbolOverrides ?? []) as N[]) {
+          const o = withStyles(raw);
           const guids = o.guidPath?.guids as N[] | undefined;
           if (!guids?.length) continue;
-          const path = overridePath(sid, guids);
-          if (!path) continue;
+          // override na raiz do componente (a própria instância): o tamanho vale para ela
+          const sym = byId.get(sid);
+          if (guids.length === 1 && sym && (key(guids[0]) === sid || key(guids[0]) === key(sym.overrideKey))) {
+            if (o.size && typeof o.size.x === 'number') {
+              out.width = r2(o.size.x);
+              out.height = r2(o.size.y);
+            }
+            continue;
+          }
+          const op = overridePath(sid, guids);
+          if (!op) continue;
+          const { path } = op;
+          const target = byId.get(op.last) ? withStyles(byId.get(op.last)!) : undefined;
           const patch: InstanceOverride = {};
           if (o.textData?.characters !== undefined) patch.text = String(o.textData.characters);
           if (o.fillPaints) patch.fills = paints(o.fillPaints);
           if (typeof o.visible === 'boolean') patch.visible = o.visible;
-          if (o.overriddenSymbolID) patch.componentId = key(o.overriddenSymbolID);
-          if (o.strokePaints) patch.strokes = strokes({ ...byId.get(path.split('/').pop()!), ...o }) ?? [];
+          if (o.overriddenSymbolID) {
+            const to = key(o.overriddenSymbolID);
+            patch.componentId = nid(to);
+            // trocado para um componente de outra origem (outra biblioteca ou o próprio arquivo)
+            const fromLib = target?.type === 'INSTANCE' ? libOfSymbol(key(target.symbolData?.symbolID)) : undefined;
+            const toLib = libOfSymbol(to);
+            if (toLib !== fromLib) patch.library = toLib ?? '';
+          }
+          const merged = { ...target, ...o };
+          if (o.strokePaints || STROKE_KEYS.some((k) => k in o)) patch.strokes = strokes(merged) ?? [];
+          // estilo do texto, auto layout e cantos: grava só o que mudou em relação ao componente
+          if (target?.type === 'TEXT' && TEXT_KEYS.some((k) => k in o)) {
+            const before = textStyle(target), after = textStyle(merged);
+            const diff = changed(before, after);
+            if (diff) {
+              patch.style = diff;
+              if (after.family) fonts.add(after.family);
+            }
+          }
+          if (target && LAYOUT_KEYS.some((k) => k in o)) {
+            const before = layoutOf(target), after = layoutOf(merged);
+            const diff = before && after ? changed(before, after) : undefined;
+            if (diff) patch.layout = diff;
+          }
+          if (target && RADIUS_KEYS.some((k) => k in o)) {
+            const r = radius(merged);
+            if (JSON.stringify(r) !== JSON.stringify(radius(target))) patch.cornerRadius = r ?? 0;
+          }
           if (typeof o.opacity === 'number') patch.opacity = r2(o.opacity * 1000) / 1000;
+          const bound = bindingsOf(o.variableConsumptionMap);
+          if (bound) patch.bindings = bound;
           if (o.textAutoResize) patch.autoResize = o.textAutoResize === 'WIDTH_AND_HEIGHT' ? 'width' : o.textAutoResize === 'HEIGHT' ? 'height' : 'none';
           // crescer/esticar dentro do auto layout do pai (na instância)
-          const target = byId.get(path.split('/').pop()!);
-          if (target && (o.stackChildPrimaryGrow !== undefined || o.stackChildAlignSelf !== undefined)) {
-            const merged = { ...target, ...o };
+          if (target && (o.stackChildPrimaryGrow !== undefined || o.stackChildAlignSelf !== undefined || o.stackPrimarySizing !== undefined || o.stackCounterSizing !== undefined)) {
             const s = sizingOf(merged, byId.get(key(target.parentIndex?.guid)) ?? null, layoutOf(merged));
             patch.sizing = s ?? { horizontal: 'fixed', vertical: 'fixed' };
           }
@@ -665,11 +889,13 @@ export function convertMessage(msg: N, images: Record<string, Uint8Array>, name:
           const pid = propId(a.defID);
           if (typeof v.boolValue === 'boolean') props[pid] = v.boolValue;
           else if (v.textValue?.characters !== undefined) props[pid] = String(v.textValue.characters);
-          else if (v.guidValue) props[pid] = key(v.guidValue);
+          else if (v.guidValue) props[pid] = nid(key(v.guidValue));
         }
         if (Object.keys(props).length) out.props = props;
         delete (out as Partial<SceneNode>).fills; // o preenchimento vem do componente
         if (fills.length && !sameAsSymbol(n, sid)) out.fills = fills;
+        // tamanho fixo explícito: sem gravar, a instância herdaria o "abraçar" do componente
+        if (!out.sizing && layoutOf(n)) out.sizing = { horizontal: 'fixed', vertical: 'fixed' };
         return out;
       }
       case 'RECTANGLE':
@@ -714,7 +940,7 @@ export function convertMessage(msg: N, images: Record<string, Uint8Array>, name:
           const children = childrenOf(n).map((c) => convert(c, n)).filter(Boolean) as SceneNode[];
           return { ...common, type: 'group', children } as ContainerNode;
         }
-        warn.add(`Camadas do tipo ${type.toLowerCase().replace(/_/g, ' ')} não têm equivalente e ficaram de fora`);
+        note(`Camadas do tipo ${type.toLowerCase().replace(/_/g, ' ')} não têm equivalente e ficaram de fora`);
         return null;
       }
     }
@@ -738,11 +964,12 @@ export function convertMessage(msg: N, images: Record<string, Uint8Array>, name:
     if (geo && (fillVisible || !common.strokes)) {
       d = geo.d;
       evenodd = geo.evenodd;
-    } else if (common.strokes && n.vectorData?.vectorNetworkBlob !== undefined) {
+    } else if ((common.strokes || !geo) && n.vectorData?.vectorNetworkBlob !== undefined) {
+      // sem geometria pronta (camadas sem pintura no componente, que uma instância pode pintar): usa a rede de vetores
       const blob = blobs[n.vectorData.vectorNetworkBlob];
       const ns = n.vectorData.normalizedSize ?? n.size;
       if (blob && ns?.x && ns?.y) d = vectorNetworkToPath(blob, (n.size?.x ?? ns.x) / ns.x, (n.size?.y ?? ns.y) / ns.y);
-      if (!d && n.strokeGeometry) {
+      if (!d && common.strokes && n.strokeGeometry) {
         // sem a linha central: usa o contorno do traço como preenchimento
         const sg = geometryPath(n.strokeGeometry);
         if (sg) {
@@ -753,7 +980,8 @@ export function convertMessage(msg: N, images: Record<string, Uint8Array>, name:
       }
     } else if (geo) d = geo.d;
     if (!d) {
-      warn.add('Vetores sem desenho salvo ficaram de fora');
+      const painted = [...(common.fills ?? []), ...(common.strokes ?? []).map((s) => s.paint)].some((p) => p.visible !== false);
+      if (painted) note('Vetores sem desenho salvo ficaram de fora');
       return null;
     }
     const out = { ...common, type: 'path', d } as PathNode;
@@ -764,6 +992,7 @@ export function convertMessage(msg: N, images: Record<string, Uint8Array>, name:
       const baked = bakePath(d, [t.m00, t.m10, t.m01, t.m11, t.m02, t.m12]);
       Object.assign(out, baked);
       delete out.rotation;
+      delete out.flipX;
     }
     return out;
   }
@@ -772,63 +1001,194 @@ export function convertMessage(msg: N, images: Record<string, Uint8Array>, name:
     const out: Interaction[] = [];
     for (const it of (n.prototypeInteractions ?? []) as N[]) {
       if (it.isDeleted) continue;
-      const ev = it.event?.interactionType;
-      if (ev && ev !== 'ON_CLICK' && ev !== 'ON_PRESS') {
-        warn.add('Interações que não são de clique (hover, teclado, tempo) ficaram de fora');
+      const ev = (it.event?.interactionType ?? 'ON_CLICK') as string;
+      if (ev === 'NONE') continue;
+      const trigger = TRIGGERS[ev];
+      if (!trigger) {
+        note(ev.startsWith('ON_KEY') ? 'Interações de teclado e controle ficaram de fora' : 'Interações com gatilhos sem equivalente ficaram de fora');
         continue;
       }
-      const a = (it.actions ?? [])[0] as N | undefined;
-      if (!a) continue;
-      if (a.connectionType === 'BACK') {
-        out.push({ trigger: 'click', action: 'back' });
-        continue;
-      }
-      if (a.connectionType !== 'INTERNAL_NODE' || !a.transitionNodeID || (a.navigationType && a.navigationType !== 'NAVIGATE')) {
-        warn.add('Ações de protótipo além de navegar e voltar ficaram de fora');
-        continue;
-      }
-      const transition = TRANSITIONS[a.transitionType as string] ?? 'instant';
-      out.push({ trigger: 'click', action: 'navigate', target: key(a.transitionNodeID), transition, ...(transition !== 'instant' ? { duration: Math.round((a.transitionDuration ?? 0.3) * 1000) } : {}) });
-      break;
+      const delay = trigger === 'after-delay' ? { delay: Math.round((it.event?.transitionTimeout ?? 0) * 1000) } : {};
+      // o Figma permite várias ações por interação: viram interações com o mesmo gatilho, que acontecem em ordem
+      for (const step of steps(it.actions)) out.push({ trigger, ...delay, ...step } as Interaction);
     }
     return out.length ? out : undefined;
+  }
+
+  /** As ações do Figma que o Zaliel sabe fazer, na ordem (avisa as que ficaram de fora). */
+  function steps(list: unknown): InteractionStep[] {
+    const out: InteractionStep[] = [];
+    for (const a of (list ?? []) as N[]) {
+      if (!a || a.connectionType === 'NONE') continue;
+      // destino "nenhum" do Figma (id 4294967295): a ação não faz nada
+      if (a.connectionType === 'INTERNAL_NODE' && a.transitionNodeID?.sessionID === NO_NODE) continue;
+      const act = action(a);
+      if (act) out.push(act);
+      else if (a.connectionType === 'SET_VARIABLE' || a.connectionType === 'CONDITIONAL') note('Ações com variáveis que não vieram no arquivo (ou com expressões sem equivalente) ficaram de fora');
+      else if (a.connectionType === 'INTERNAL_NODE' && a.transitionNodeID && !byId.has(key(a.transitionNodeID))) note('Ações de protótipo com destino que não existe mais ficaram de fora');
+      else note('Ações de protótipo sem equivalente (rolar até, vídeo…) ficaram de fora');
+    }
+    return out;
+  }
+
+  /** Valor ou expressão de variável do Figma (null = sem equivalente). */
+  function expr(d: N | undefined): Expr | null {
+    const v = d?.value ?? {};
+    if (v.alias) {
+      const id = varRef(v.alias);
+      return id && variableIds.has(id) ? { variable: id } : null;
+    }
+    if (v.expressionValue) {
+      const op = EXPR_OPS[v.expressionValue.expressionFunction as string];
+      const args = ((v.expressionValue.expressionArguments ?? []) as N[]).map(expr);
+      return op && args.length && args.every(Boolean) ? { op, args: args as Expr[] } : null;
+    }
+    if (typeof v.boolValue === 'boolean') return { value: v.boolValue };
+    if (typeof v.floatValue === 'number') return { value: r4(v.floatValue) };
+    if (typeof v.textValue === 'string') return { value: v.textValue };
+    if (v.colorValue) return { value: rgbaHex(v.colorValue) };
+    return null;
+  }
+
+  /** Variável por trás de um valor ligado: alias direto, ou "é verdadeiro"/"como texto" de um alias. */
+  function boundVariable(d: N | undefined): string | null {
+    const e = expr(d);
+    if (!e) return null;
+    if ('variable' in e) return e.variable;
+    if ('op' in e && (e.op === 'truthy' || e.op === 'text') && e.args.length === 1 && 'variable' in e.args[0]) return e.args[0].variable;
+    return null;
+  }
+
+  /** Propriedades ligadas a variáveis (visibilidade, texto, tamanho e eixos de variante). Vazio = ligação desfeita na instância. */
+  function bindingsOf(map: N | undefined): Record<string, string> | undefined {
+    const out: Record<string, string> = {};
+    for (const e of (map?.entries ?? []) as N[]) {
+      const field = e.variableField as string;
+      if (field === 'VARIANT_PROPERTIES') {
+        const fn = e.variableData?.value?.expressionValue;
+        if (fn?.expressionFunction !== 'RESOLVE_VARIANT') continue;
+        for (const kv of (fn.expressionArguments?.[0]?.value?.mapValue?.values ?? []) as N[]) {
+          const id = boundVariable(kv.value);
+          if (id && kv.key) out[`variant:${kv.key}`] = id;
+          else note('Variantes escolhidas por expressões de variáveis sem equivalente ficaram fixas');
+        }
+        continue;
+      }
+      const k = BIND_FIELDS[field];
+      if (!k) continue;
+      if (!e.variableData) {
+        out[k] = '';
+        continue;
+      }
+      const id = boundVariable(e.variableData);
+      if (id) out[k] = id;
+      else note('Propriedades ligadas a expressões de variáveis sem equivalente ficaram fixas');
+    }
+    return Object.keys(out).length ? out : undefined;
+  }
+
+  /** Uma ação do Figma no formato do Zaliel (sem o gatilho). */
+  function action(a: N): InteractionStep | null {
+    if (a.connectionType === 'BACK') return { action: 'back' };
+    if (a.connectionType === 'CLOSE') return { action: 'close' };
+    if (a.connectionType === 'URL' && a.connectionURL) return { action: 'url', url: String(a.connectionURL) };
+    if (a.connectionType === 'SET_VARIABLE') {
+      const variable = varRef(a.targetVariable?.id);
+      const value = expr(a.targetVariableData);
+      return variable && variableIds.has(variable) && value ? { action: 'set-variable', variable, value } : null;
+    }
+    if (a.connectionType === 'CONDITIONAL') {
+      // "se / senão se / senão": cada bloco com condição; o último sem condição é o "senão"
+      const blocks = ((a.conditionalActions ?? []) as N[]).map((b) => ({ condition: b.condition ? expr(b.condition) : undefined, actions: steps(b.actions) }));
+      if (!blocks.length || blocks.some((b) => b.condition === null)) return null;
+      const chain = (i: number): InteractionStep[] => {
+        const b = blocks[i];
+        if (!b) return [];
+        if (!b.condition) return b.actions;
+        const rest = chain(i + 1);
+        return [{ action: 'conditional', condition: b.condition, then: b.actions, ...(rest.length ? { else: rest } : {}) }];
+      };
+      return chain(0)[0] ?? null;
+    }
+    if (a.connectionType !== 'INTERNAL_NODE' || !a.transitionNodeID || !byId.has(key(a.transitionNodeID))) return null;
+    const nav = a.navigationType ?? 'NAVIGATE';
+    const transition = TRANSITIONS[a.transitionType as string] ?? 'instant';
+    const timing = transition !== 'instant' ? { duration: Math.round((a.transitionDuration ?? 0.3) * 1000) } : {};
+    const target = nid(key(a.transitionNodeID));
+    if (nav === 'NAVIGATE') return { action: 'navigate', target, transition, ...timing };
+    if (nav === 'OVERLAY' || nav === 'SWAP') return { action: nav === 'SWAP' ? 'swap-overlay' : 'overlay', target, transition, ...timing, overlay: overlayOf(byId.get(key(a.transitionNodeID)), a) };
+    if (nav === 'SWAP_STATE') return { action: 'change-to', target, transition, ...timing };
+    return null;
+  }
+
+  /** Como o frame aparece quando é aberto por cima (as opções ficam no próprio frame no Figma). */
+  function overlayOf(f: N | undefined, a: N): NonNullable<Interaction['overlay']> {
+    const manual = f?.overlayPositionType === 'MANUAL';
+    const pos = manual ? 'manual' : OVERLAY_POSITION[f?.overlayPositionType as string];
+    const rel = a.overlayRelativePosition;
+    const bg = f?.overlayBackgroundAppearance;
+    const background = bg?.backgroundType === 'SOLID_COLOR' && bg.backgroundColor ? rgbaHex(bg.backgroundColor) : '';
+    return { position: pos ?? 'center', ...(manual && rel ? { offset: { x: r2(rel.x ?? 0), y: r2(rel.y ?? 0) } } : {}), background, closeOutside: f?.overlayBackgroundInteraction === 'CLOSE_ON_CLICK_OUTSIDE' };
   }
 
   // ── Páginas ──
   const doc = all.find((n) => n.type === 'DOCUMENT');
   const canvases = doc ? childrenOf(doc).filter((n) => n.type === 'CANVAS') : all.filter((n) => n.type === 'CANVAS');
   const pages: Page[] = [];
+  // andamento: uma etapa por página (a página interna conta como uma)
+  let step = 0;
+  const pageDone = (detail: string) => progress?.({ stage: 'convert', detail, done: step++, total: canvases.length });
   for (const c of canvases) {
     if (c.internalOnly) continue;
+    pageDone(c.name || `Página ${pages.length + 1}`);
     const children = childrenOf(c).map((n) => convert(n, null)).filter(Boolean) as SceneNode[];
     for (const ch of children) screens.add(ch.id);
     const bg = c.backgroundColor ? rgbaHex(c.backgroundColor).slice(0, 7) : background?.slice(0, 7) ?? '#f4f2ee';
     const page: Page = { id: key(c.guid), name: c.name || `Página ${pages.length + 1}`, background: bg, children };
     const start = ((c.prototypeStartNodeID ? [{ nodeID: c.prototypeStartNodeID }] : c.flowStartingPoints) ?? []) as N[];
-    if (start[0]?.nodeID) page.flowStart = key(start[0].nodeID);
+    if (start[0]?.nodeID) page.flowStart = nid(key(start[0].nodeID));
     pages.push(page);
   }
-  // componentes de bibliotecas que vieram junto no arquivo (página interna): ficam numa página própria
+  // Página interna do Figma: cópias dos componentes de bibliotecas e componentes excluídos que
+  // continuam em uso. Os de bibliotecas viram bibliotecas do Zaliel; os excluídos, uma página.
   const internal = canvases.find((c) => c.internalOnly);
+  const libraryComponents = new Map<string, ContainerNode[]>(); // chave da biblioteca → componentes
   if (internal) {
-    const used = childrenOf(internal).filter((n) => n.type === 'SYMBOL' || (n.type === 'FRAME' && parentIsSet(n)));
-    if (used.length) {
-      const children = used.map((n) => convert(n, null)).filter(Boolean) as SceneNode[];
-      // lado a lado, sem sobreposição
-      let x = 0, y = 0, rowH = 0;
-      for (const ch of children) {
-        if (x > 4000) {
-          x = 0;
-          y += rowH + 80;
-          rowH = 0;
-        }
-        ch.x = x;
-        ch.y = y;
-        ch.rotation = undefined;
-        x += ch.width + 80;
-        rowH = Math.max(rowH, ch.height);
+    const candidates = childrenOf(internal).filter((n) => n.type === 'SYMBOL' || (n.type === 'FRAME' && parentIsSet(n)));
+    // o Figma guarda versões antigas de um componente de biblioteca enquanto há instâncias sem atualizar: fica a mais nova
+    const newest = new Map<string, N>();
+    const ver = (n: N) => (/^(\d+):(\d+)$/.exec(String(n.sharedSymbolVersion ?? n.version ?? '')) ?? [0, 0, 0]).slice(1).map(Number);
+    for (const n of candidates) {
+      if (!n.sourceLibraryKey) continue;
+      const id = nid(key(n.guid));
+      const cur = newest.get(id);
+      const [a, b] = ver(n);
+      const [c, d] = cur ? ver(cur) : [-1, -1];
+      if (!cur || a > c || (a === c && b > d)) newest.set(id, n);
+    }
+    const roots = candidates.filter((n) => !n.sourceLibraryKey || newest.get(nid(key(n.guid))) === n);
+    const older = candidates.length - roots.length;
+    if (older) note(`Componentes de bibliotecas com cópias de versões antigas no arquivo ficaram só com a versão mais nova (${older} cópia${older === 1 ? '' : 's'})`);
+    const deleted: SceneNode[] = [];
+    pageDone('Componentes de bibliotecas');
+    for (const n of roots) {
+      const lk = n.sourceLibraryKey as string | undefined;
+      convertingLib = lk ? libIdOf(lk) : undefined;
+      const c = convert(n, null) as ContainerNode | null;
+      convertingLib = undefined;
+      if (!c) continue;
+      c.rotation = undefined;
+      if (!lk) {
+        deleted.push(c);
+        continue;
       }
-      pages.push({ id: key(internal.guid), name: 'Componentes de bibliotecas', background: pages[0]?.background ?? '#f4f2ee', children });
+      let list = libraryComponents.get(lk);
+      if (!list) libraryComponents.set(lk, (list = []));
+      list.push(c);
+    }
+    if (deleted.length) {
+      gridLayout(deleted);
+      pages.push({ id: key(internal.guid), name: 'Componentes excluídos (em uso)', background: pages[0]?.background ?? '#f4f2ee', children: deleted });
     }
   }
   if (!pages.length) pages.push({ id: 'pagina', name: 'Página 1', background: '#f4f2ee', children: [] });
@@ -836,26 +1196,76 @@ export function convertMessage(msg: N, images: Record<string, Uint8Array>, name:
   // destinos de protótipo que não são telas do topo: sobe até a tela que contém o nó
   const parentOf = (id: string) => key(byId.get(id)?.parentIndex?.guid);
   const fixTargets = (list: SceneNode[]) => list.forEach((n) => {
-    for (const it of n.interactions ?? []) {
-      if (it.action !== 'navigate' || !it.target || screens.has(it.target)) continue;
+    eachStep(n.interactions, (it) => {
+      if (it.action !== 'navigate' || !it.target || screens.has(it.target)) return;
       let cur: string | undefined = it.target;
       for (let i = 0; i < 64 && cur && !screens.has(cur); i++) cur = parentOf(cur);
       it.target = cur && screens.has(cur) ? cur : undefined;
-    }
+    });
     if ('children' in n) fixTargets(n.children);
   });
   for (const p of pages) fixTargets(p.children);
+  for (const list of libraryComponents.values()) fixTargets(list);
+
+  // ── Bibliotecas ──
+  const libraries: LinkedLibrary[] = [];
+  const figmaLibraries: FigmaLibraryInfo[] = [];
+  const keys = new Set([...libraryComponents.keys(), ...collectionLib.values()]);
+  for (const lk of keys) {
+    const components = libraryComponents.get(lk) ?? [];
+    const variables = [...collections.values()].filter((c) => collectionLib.get(c) === lk && c.variables.length);
+    if (!components.length && !variables.length) continue;
+    // o Figma não guarda o nome da biblioteca; a coleção de variáveis dela costuma ter o mesmo nome
+    const named = [...collections.values()].find((c) => collectionLib.get(c) === lk)?.name;
+    const id = libIdOf(lk);
+    const libName = named ?? `Biblioteca do Figma ${lk.replace(/^lk-/, '').slice(0, 6)}`;
+    const libAssets = pickAssets(components, assets);
+    const payload = JSON.stringify({ components, variables });
+    libraries.push({ id, name: libName, path: '', hash: hashText(payload), components, ...(variables.length ? { variables } : {}), assets: libAssets });
+    figmaLibraries.push({ id, key: lk, name: libName, named: !!named });
+  }
 
   const out = newDocument(name, pages);
-  out.variables = [...collections.values()].filter((c) => c.variables.length);
+  out.variables = [...collections.values()].filter((c) => !collectionLib.has(c) && c.variables.length);
   if (styles.length) out.styles = styles;
-  out.assets = assets as ZalAssets;
+  out.libraries = libraries;
+  // imagens das bibliotecas ficam só nelas
+  out.assets = pickAssets([...pages.flatMap((p) => p.children), ...styles.flatMap((s) => (s.type === 'color' ? [{ fills: s.paints } as SceneNode] : []))], assets) as ZalAssets;
   const total = pages.reduce((s, p) => s + countNodes(p.children), 0);
   counts.total = total;
-  return { doc: out, report: { warnings: warn.list(), fonts: [...fonts], counts } };
+  const libCount = libraries.reduce((s, l) => s + l.components.length, 0);
+  if (libCount) counts.library = libCount;
+  return { doc: out, report: { warnings: warn.list(), details: warn.details(), fonts: [...fonts], counts }, figmaLibraries };
 }
 
 type ZalAssets = ReturnType<typeof newDocument>['assets'];
+
+
+/** Imagens usadas por uma lista de camadas. */
+function pickAssets(nodes: SceneNode[], from: Record<string, ZalAssets[string]>): ZalAssets {
+  const out: ZalAssets = {};
+  walk(nodes, (n) => {
+    for (const p of [...(n.fills ?? []), ...(n.strokes ?? []).map((s) => s.paint)]) if (p.type === 'image' && from[p.asset]) out[p.asset] = from[p.asset];
+    if (n.type === 'instance') for (const o of Object.values(n.overrides ?? {})) for (const p of [...(o.fills ?? []), ...(o.strokes ?? []).map((s) => s.paint)]) if (p.type === 'image' && from[p.asset]) out[p.asset] = from[p.asset];
+  });
+  return out;
+}
+
+/** Arruma componentes lado a lado, em linhas, sem sobreposição. */
+export function gridLayout(list: SceneNode[], startY = 0, maxWidth = 4000, gap = 80): void {
+  let x = 0, y = startY, rowH = 0;
+  for (const ch of list) {
+    if (x > 0 && x + ch.width > maxWidth) {
+      x = 0;
+      y += rowH + gap;
+      rowH = 0;
+    }
+    ch.x = x;
+    ch.y = y;
+    x += ch.width + gap;
+    rowH = Math.max(rowH, ch.height);
+  }
+}
 
 /** Decodifica só a mensagem (útil para ferramentas e testes). */
 export function decodeFigMessage(schema: Uint8Array, data: Uint8Array, skip: Iterable<string> = FIG_SKIP): Record<string, KiwiValue> {

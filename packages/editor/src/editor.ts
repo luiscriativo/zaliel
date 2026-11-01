@@ -45,6 +45,8 @@ import {
   splitRgba,
   deflate,
   figToDocument,
+  issuesFromImport,
+  replaceFontOps,
   penToDocument,
   penDependencies,
   createVersion,
@@ -64,6 +66,8 @@ import {
   type Mat,
   type DocVersion,
   type DocComment,
+  type DocIssue,
+  type ImportProgress,
   type ImportResult,
   type ContainerNode,
   type InstanceNode,
@@ -85,9 +89,18 @@ import {
   type Style,
   type StyleSlot,
   type Interaction,
+  type HotspotInstance,
   type Guide,
   type PathNode,
   type Transition,
+  type PlainValue,
+  withValues,
+  resolveVariable,
+  evaluate,
+  findVariable,
+  applyBindings,
+  bindTree,
+  truthy,
 } from '@zaliel/core';
 import type { Platform, Settings } from './platform';
 import { DEFAULT_SETTINGS } from './platform';
@@ -177,13 +190,45 @@ export interface Presentation {
   /** Muda a cada navegação (para reiniciar a animação). */
   seq: number;
   /** Sobreposições abertas por cima da tela (a última fica no topo). */
-  overlays?: { id: string; interaction: Interaction }[];
+  overlays?: { id: string; interaction: Interaction; anchor?: { x: number; y: number }; hover?: boolean }[];
+  /** Componentes interativos: instância ("id" ou "id/aninhada") → variante que ela está mostrando. */
+  states?: Record<string, string>;
+  /** Variáveis mudadas durante a apresentação (id → valor). As outras valem o do modo atual. */
+  vars?: Record<string, PlainValue>;
+}
+
+/** O que a apresentação desenha com as variáveis dela: documento, localizador e árvores resolvidas. */
+export interface PresentView {
+  doc: ZalDocument;
+  finder: FindComponent;
+  /** Valor atual de uma variável. */
+  value: (id: string) => PlainValue | undefined;
+  resolve: (n: SceneNode) => SceneNode;
+  /** Tela (ou sobreposição) com as variáveis ligadas aplicadas. */
+  bind: (n: SceneNode) => SceneNode;
 }
 
 const BOOLEAN_NAMES: Record<BooleanOp, string> = { union: 'Unir', subtract: 'Subtrair', intersect: 'Interseção', exclude: 'Excluir' };
 const PROP_NAMES: Record<ComponentProperty['type'], string> = { boolean: 'Mostrar', text: 'Texto', swap: 'Troca' };
 
 const CLIP_MARK = 'zaliel/clipboard';
+
+/** Assinatura curta dos overrides de uma instância (calculada uma vez por objeto). */
+const overrideKeys = new WeakMap<object, string>();
+function overridesKey(o: object | undefined): string {
+  if (!o) return '';
+  let k = overrideKeys.get(o);
+  if (k === undefined) overrideKeys.set(o, (k = hashText(JSON.stringify(o))));
+  return k;
+}
+
+/** Duração legível: "850 ms", "1,6 s", "2 min 05 s". */
+function formatDuration(ms: number): string {
+  if (ms < 1000) return `${Math.round(ms)} ms`;
+  if (ms < 60000) return `${(ms / 1000).toFixed(1).replace('.', ',')} s`;
+  const s = Math.round(ms / 1000);
+  return `${Math.floor(s / 60)} min ${String(s % 60).padStart(2, '0')} s`;
+}
 
 export function friendlyFsError(e: unknown): string {
   const m = String((e as Error)?.message ?? e);
@@ -231,11 +276,12 @@ export class Editor {
   showComments = true;
   showResolved = false;
   /** Aba do painel da esquerda. */
-  leftTab: 'layers' | 'assets' | 'comments' = 'layers';
+  leftTab: 'layers' | 'assets' | 'comments' | 'issues' = 'layers';
   private listeners = new Map<Channel, Set<() => void>>();
   private versions: Record<Channel, number> = { doc: 0, selection: 0, view: 0, ui: 0, tool: 0 };
   private resolved = new Map<string, SceneNode>();
   private resolvedRev = -1;
+  private presentCache: { key: string; view: PresentView } | null = null;
   private toastSeq = 0;
   private libraryChanges = new Map<string, string>(); // libId → hash novo disponível
   /** Arquivos abertos (abas). Vazio = tela inicial. */
@@ -323,8 +369,8 @@ export class Editor {
     if (!ops.length) return r.invalidate();
     const tops = new Set<string>();
     for (const op of ops) {
-      // nome do arquivo, comentários e metadados não mudam o desenho
-      if (op.op === 'doc' && (op.key === 'comments' || op.key === 'name' || op.key === 'meta')) continue;
+      // nome do arquivo, comentários, pendências e metadados não mudam o desenho
+      if (op.op === 'doc' && (op.key === 'comments' || op.key === 'name' || op.key === 'meta' || op.key === 'issues')) continue;
       if (op.op === 'doc' || op.op === 'asset' || op.op === 'remove' || op.op === 'move') return r.invalidate();
       const id = op.op === 'insert' ? op.parent : op.id;
       if (this.model.index.page(id)) continue; // fundo, guias e telas novas não estão em imagem
@@ -440,7 +486,8 @@ export class Editor {
       this.resolved.clear();
       this.resolvedRev = this.model.revision;
     }
-    const key = n.type === 'boolean' ? `b:${n.id}:${n.x},${n.y}` : `${n.id}:${n.width}x${n.height}`;
+    // instância: o componente e os overrides entram na chave (cópias com outra variante, como no protótipo)
+    const key = n.type === 'boolean' ? `b:${n.id}:${n.x},${n.y}` : `${n.id}:${n.width}x${n.height}:${(n as InstanceNode).componentId}:${overridesKey((n as InstanceNode).overrides)}`;
     let r = this.resolved.get(key);
     if (!r) {
       if (n.type === 'boolean') {
@@ -1211,14 +1258,29 @@ export class Editor {
    * Sem `path`, abre a janela para escolher.
    */
   async importDesign(path?: string): Promise<void> {
+    if (this.importing) return this.toast('info', 'Espere a importação em andamento terminar (ou cancele).');
+    // a janela de progresso aparece no primeiro aviso de andamento (depois de escolher o arquivo)
+    const off = this.platform.on('import-progress', (p) => this.setImporting(p));
+    try {
+      await this.runImport(path);
+    } finally {
+      off();
+      this.setImporting(null);
+    }
+  }
+
+  private async runImport(path?: string): Promise<void> {
     const t00 = performance.now();
     const res = await this.platform.importDesign(path);
     const tRead = performance.now() - t00;
     if (!res) return;
-    if (!res.ok) return this.toast('error', 'Não foi possível importar o arquivo.', { detail: friendlyFsError(res.error) });
+    if (!res.ok) {
+      if (res.canceled) return this.toast('info', 'Importação cancelada.', { detail: 'Nenhum arquivo foi criado ou alterado.' });
+      return this.toast('error', 'Não foi possível importar o arquivo.', { detail: friendlyFsError(res.error ?? 'erro desconhecido') });
+    }
     const p = res.payload;
-    this.toast('info', `Importando “${p.name}”…`);
-    await new Promise((r) => setTimeout(r, 30)); // deixa o aviso aparecer antes do trabalho pesado
+    this.setImporting({ stage: p.kind === 'converted' ? 'open' : 'convert', name: p.name });
+    await new Promise((r) => setTimeout(r, 30)); // deixa a janela de progresso aparecer antes do trabalho pesado
     let result: ImportResult;
     const t0 = performance.now();
     try {
@@ -1234,24 +1296,113 @@ export class Editor {
       return this.toast('error', 'Não foi possível ler este arquivo.', { detail: String((e as Error)?.message ?? e).slice(0, 300) });
     }
     const tConvert = performance.now() - t0;
+    if (p.kind !== 'converted') {
+      this.setImporting({ stage: 'open' });
+      await new Promise((r) => setTimeout(r, 30));
+    }
     const t1 = performance.now();
+    const r = result.report;
+    const missing = this.host ? r.fonts.filter((f) => !this.host!.fonts.has(f)) : [];
+    // o que dá para resolver depois fica gravado no arquivo como pendência
+    const ids = new Set<string>();
+    for (const pg of result.doc.pages) walk(pg.children, (n) => void ids.add(n.id));
+    const issues = issuesFromImport(r, missing, p.name, (id) => ids.has(id));
+    if (issues.length) result.doc.issues = [...(result.doc.issues ?? []), ...issues];
     this.loadDocument(result.doc, null);
     this.model.markDirty();
     this.syncWindow();
     this.lastImport = { ...result.report, timings: { leitura: Math.round(tRead), conversao: Math.round(tConvert), abertura: Math.round(performance.now() - t1) } };
-    const r = result.report;
-    const missing = this.host ? r.fonts.filter((f) => !this.host!.fonts.has(f)) : [];
     const pages = result.doc.pages.length;
+    // bibliotecas do Figma: criadas ou completadas como arquivos .zal
+    const libs = (r.libraries ?? []).map((l) => {
+      const what = l.created ? `criada com ${l.total} componente(s)` : l.added || l.updated ? `+${l.added} novo(s)${l.updated ? `, ${l.updated} atualizado(s)` : ''} (agora ${l.total})` : 'já estava completa';
+      return `Biblioteca “${l.name}”: ${what}.`;
+    });
     const detail = [
-      ...(missing.length ? [`Fontes não instaladas (exibidas com Inter): ${missing.join(', ')}.`] : []),
-      ...r.warnings.slice(0, 6),
-      ...(r.warnings.length > 6 ? [`…e mais ${r.warnings.length - 6} aviso(s).`] : []),
+      ...libs,
+      ...(libs.length ? [`As bibliotecas ficam em ${r.libraries![0].path.replace(/[\\/][^\\/]+$/, '')}.`] : []),
+      // fontes e avisos ficam como pendências no arquivo: aqui só o resumo
+      ...(issues.length ? [`${issues.length} pendência(s) guardada(s) no arquivo para resolver quando quiser${missing.length ? ` (inclui fontes não instaladas: ${missing.join(', ')})` : ''}.`] : []),
     ].join('\n');
-    this.toast(r.warnings.length || missing.length ? 'warn' : 'success', `“${p.name}” importado: ${r.counts.total ?? 0} camadas em ${pages} página${pages === 1 ? '' : 's'} (${Math.round(performance.now() - t0)} ms).`, { detail: detail || 'Salve para criar o arquivo .zal.' });
+    this.toast(r.warnings.length || missing.length ? 'warn' : 'success', `“${p.name}” importado: ${r.counts.total ?? 0} camadas em ${pages} página${pages === 1 ? '' : 's'} (${formatDuration(performance.now() - t00)}).`, { detail: detail || 'Salve para criar o arquivo .zal.', ...(issues.length ? { action: { label: `Ver pendências (${issues.length})`, run: () => this.showIssues() } } : {}) });
   }
 
   /** Relatório da última importação (avisos, fontes, contagens). */
   lastImport: (ImportResult['report'] & { timings?: Record<string, number> }) | null = null;
+
+  // ── Pendências ─────────────────────────────────────────────────────────────
+
+  get issues(): DocIssue[] {
+    return this.doc.issues ?? [];
+  }
+
+  /** Abre a aba de pendências. */
+  showIssues(): void {
+    this.leftTab = 'issues';
+    this.emit('ui');
+  }
+
+  /** Marca a pendência como resolvida (sai da lista; dá para desfazer). */
+  dismissIssue(id: string, label = 'Resolver pendência'): void {
+    const list = this.issues.filter((i) => i.id !== id);
+    this.run(label, [{ op: 'doc', key: 'issues', value: list.length ? list : undefined }]);
+  }
+
+  /** Troca uma fonte por outra em todo o arquivo e tira a pendência dela. */
+  replaceFont(from: string, to: string): void {
+    const ops = replaceFontOps(this.doc, from, to);
+    const list = this.issues.filter((i) => !(i.kind === 'font' && i.family === from));
+    ops.push({ op: 'doc', key: 'issues', value: list.length ? list : undefined });
+    if (this.run(`Trocar a fonte ${from} por ${to}`, ops)) this.toast('success', `“${from}” trocada por “${to}”.`, { detail: `${ops.length - 1} alteração(ões). Ctrl+Z desfaz.` });
+  }
+
+  /** Vai até uma das camadas da pendência (`step`: qual delas, em ciclo). Devolve a posição mostrada. */
+  locateIssue(id: string, step: number): number {
+    const issue = this.issues.find((i) => i.id === id);
+    const nodes = (issue?.nodes ?? []).filter((n) => this.model.index.get(n));
+    if (!nodes.length) {
+      this.toast('info', 'As camadas desta pendência não existem mais no arquivo.');
+      return -1;
+    }
+    const i = ((step % nodes.length) + nodes.length) % nodes.length;
+    const page = this.model.index.pageOf(nodes[i]);
+    if (page && page !== this.pageId) this.setPage(page);
+    this.select([nodes[i]]);
+    // sem aproximar demais: a camada aparece com o que está em volta
+    const b = this.selectionBounds();
+    if (b) this.fitRect(b, 1.5, 160);
+    return i;
+  }
+
+  /** Importação em andamento (para a janela de progresso). */
+  importing: (ImportProgress & { name: string; startedAt: number; canceling?: boolean }) | null = null;
+
+  private setImporting(p: (Partial<ImportProgress> & { canceling?: boolean }) | null): void {
+    const cur = this.importing;
+    if (!p) this.importing = null;
+    else {
+      // ao trocar de etapa, o andamento (página x de y) da anterior não vale mais
+      const keep = cur && (!p.stage || p.stage === cur.stage) ? cur : { canceling: cur?.canceling };
+      this.importing = { ...keep, ...p, name: p.name ?? cur?.name ?? '', startedAt: cur?.startedAt ?? Date.now(), stage: p.stage ?? cur?.stage ?? 'read' };
+    }
+    this.emit('ui');
+  }
+
+  /** O cancelamento só vale enquanto nada foi gravado (lendo e convertendo). */
+  get importCancelable(): boolean {
+    const s = this.importing?.stage;
+    return !!this.platform.cancelImport && (s === 'read' || s === 'decode' || s === 'convert') && !this.importing?.canceling;
+  }
+
+  async cancelImport(): Promise<void> {
+    if (!this.importCancelable) return;
+    this.setImporting({ canceling: true });
+    const ok = await this.platform.cancelImport!();
+    if (!ok && this.importing) {
+      this.setImporting({ canceling: false });
+      this.toast('info', 'Agora não dá mais para cancelar: as bibliotecas estão sendo gravadas. Termina em instantes.');
+    }
+  }
 
   async restoreRecovery(id: string, path: string | null): Promise<void> {
     const text = await this.platform.readRecovery(id);
@@ -2396,8 +2547,21 @@ export class Editor {
     this.emit('ui', 'view');
   }
 
+  /** Troca (ou tira, sem `it`) a interação de clique das camadas; as outras (hover, tempo…) ficam. */
   setInteraction(ids: string[], it: Interaction | undefined, merge?: string): void {
-    this.setProp(ids, 'interactions', it ? [it] : undefined, merge);
+    this.setEach(ids, (n) => {
+      const list = [...(n.interactions ?? [])];
+      const i = list.findIndex((x) => x.trigger === 'click');
+      if (it && i >= 0) list[i] = it;
+      else if (it) list.unshift(it);
+      else if (i >= 0) list.splice(i, 1);
+      return { interactions: list.length ? list : undefined };
+    }, it ? 'Editar ligação' : 'Remover ligação', merge);
+  }
+
+  /** Lista inteira de interações das camadas. */
+  setInteractions(ids: string[], list: Interaction[], merge?: string): void {
+    this.setProp(ids, 'interactions', list.length ? list : undefined, merge);
   }
 
   setFlowStart(id: string | undefined): void {
@@ -2424,33 +2588,164 @@ export class Editor {
       if (p.overlays?.length) this.presenting = { ...p, overlays: [] };
       return this.emit('ui');
     }
-    this.presenting = { ...p, screen: target, history: [...p.history, p.screen], from: p.screen, transition: it?.transition ?? 'instant', duration: it?.duration ?? 300, seq: p.seq + 1, overlays: [] };
+    // tela nova: os componentes interativos voltam ao estado do arquivo
+    this.presenting = { ...p, screen: target, history: [...p.history, p.screen], from: p.screen, transition: it?.transition ?? 'instant', duration: it?.duration ?? 300, seq: p.seq + 1, overlays: [], states: {} };
     this.emit('ui');
   }
 
-  /** Abre um frame por cima da tela atual (modal, menu, aviso…). */
-  presentOverlay(it: Interaction): void {
+  /**
+   * Abre um frame por cima da tela atual (modal, menu, aviso…). `from`: área que disparou, no espaço da
+   * tela (posição manual). `swap`: troca a sobreposição de cima em vez de empilhar. `hover`: aberta pelo hover.
+   */
+  presentOverlay(it: Interaction, from?: Rect, opts: { swap?: boolean; hover?: boolean } = {}): void {
     const p = this.presenting;
     if (!p || !it.target || !this.model.index.get(it.target) || it.target === p.screen) return;
-    const list = (p.overlays ?? []).filter((o) => o.id !== it.target);
-    this.presenting = { ...p, overlays: [...list, { id: it.target, interaction: it }] };
+    let list = (p.overlays ?? []).filter((o) => o.id !== it.target);
+    if (opts.swap) list = list.slice(0, -1);
+    const off = it.overlay?.offset;
+    const anchor = it.overlay?.position === 'manual' && from ? { x: from.x + (off?.x ?? 0), y: from.y + (off?.y ?? 0) } : undefined;
+    this.presenting = { ...p, overlays: [...list, { id: it.target, interaction: it, ...(anchor ? { anchor } : {}), ...(opts.hover ? { hover: true } : {}) }] };
     this.emit('ui');
   }
 
-  /** Fecha a sobreposição de cima. */
-  presentClose(): void {
+  /** Fecha a sobreposição de cima (ou a indicada). */
+  presentClose(id?: string): void {
     const p = this.presenting;
     if (!p?.overlays?.length) return;
-    this.presenting = { ...p, overlays: p.overlays.slice(0, -1) };
+    const overlays = id ? p.overlays.filter((o) => o.id !== id) : p.overlays.slice(0, -1);
+    if (overlays.length === p.overlays.length) return;
+    this.presenting = { ...p, overlays };
     this.emit('ui');
   }
 
-  /** O que um clique numa área com ligação faz. */
-  presentAct(it: Interaction): void {
-    if (it.action === 'back') return this.presenting?.overlays?.length ? this.presentClose() : this.presentBack();
-    if (it.action === 'close') return this.presentClose();
-    if (it.action === 'overlay') return this.presentOverlay(it);
-    if (it.target) this.presentGo(it.target, it);
+  /** Componente interativo: a instância passa a mostrar outra variante (ou volta, com `variant` vazio). */
+  presentState(instance: string, variant: string | undefined): void {
+    const p = this.presenting;
+    if (!p) return;
+    const states = { ...p.states };
+    if (variant) states[instance] = variant;
+    else delete states[instance];
+    this.presenting = { ...p, states };
+    this.emit('ui');
+  }
+
+  /**
+   * Faz o que a interação manda. `ctx`: área que disparou (no espaço da tela) e as instâncias que a contêm.
+   * Devolve como desfazer (para "enquanto passa o mouse" e "enquanto pressiona"), quando dá.
+   */
+  presentAct(it: Interaction, ctx: { rect?: Rect; instances?: HotspotInstance[] } = {}): (() => void) | undefined {
+    const p = this.presenting;
+    if (!p) return;
+    const live = it.trigger === 'hover' || it.trigger === 'press';
+    switch (it.action) {
+      case 'back':
+        return void (p.overlays?.length ? this.presentClose() : this.presentBack());
+      case 'close':
+        return void this.presentClose();
+      case 'overlay':
+      case 'swap-overlay': {
+        this.presentOverlay(it, ctx.rect, { swap: it.action === 'swap-overlay', hover: live });
+        const id = it.target;
+        return id ? () => this.presentClose(id) : undefined;
+      }
+      case 'url':
+        if (it.url) this.platform.openLink?.(it.url);
+        return;
+      case 'set-variable': {
+        if (!it.variable || !it.value) return;
+        const view = this.presentView();
+        const v = evaluate(it.value, view.value);
+        if (v === undefined) return;
+        const vars = p.vars ?? {};
+        const had = it.variable in vars;
+        const before = vars[it.variable];
+        this.presentVars({ ...vars, [it.variable]: this.fitValue(it.variable, v) });
+        const id = it.variable;
+        // hover/pressionar: ao sair, a variável volta ao que era
+        return () => {
+          const cur = { ...this.presenting?.vars };
+          if (had) cur[id] = before;
+          else delete cur[id];
+          this.presentVars(cur);
+        };
+      }
+      case 'conditional': {
+        const ok = evaluate(it.condition, this.presentView().value);
+        const branch = (truthy(ok) ? it.then : it.else) ?? [];
+        const undo = branch.map((s) => this.presentAct({ ...s, trigger: it.trigger } as Interaction, ctx)).filter(Boolean) as (() => void)[];
+        return undo.length ? () => [...undo].reverse().forEach((u) => u()) : undefined;
+      }
+      case 'change-to': {
+        if (!it.target) return;
+        // a instância mais de dentro cujo conjunto de variantes tem o destino (como no Figma)
+        const set = this.finder.setOf?.(it.target)?.id;
+        const list = ctx.instances ?? [];
+        const inst = [...list].reverse().find((i) => set && this.finder.setOf?.(i.componentId)?.id === set) ?? list[list.length - 1];
+        if (!inst) return;
+        const before = p.states?.[inst.id];
+        this.presentState(inst.id, it.target);
+        return () => this.presentState(inst.id, before);
+      }
+      default: {
+        if (!it.target) return;
+        const from = p.screen;
+        this.presentGo(it.target, it);
+        return () => {
+          if (this.presenting?.screen === it.target) this.presentGo(from, { transition: 'instant' });
+        };
+      }
+    }
+  }
+
+  /** Troca as variáveis da apresentação (redesenha o que estiver ligado a elas). */
+  presentVars(vars: Record<string, PlainValue>): void {
+    const p = this.presenting;
+    if (!p) return;
+    this.presenting = { ...p, vars };
+    this.emit('ui');
+  }
+
+  /** Valor no tipo da variável (um número vira texto numa variável de texto, e assim por diante). */
+  private fitValue(id: string, v: PlainValue): PlainValue {
+    const type = findVariable(this.doc, id)?.variable.type;
+    if (type === 'number') return typeof v === 'number' ? v : Number(v) || 0;
+    if (type === 'boolean') return typeof v === 'boolean' ? v : truthy(v);
+    if (type === 'string') return typeof v === 'number' ? String(Math.round(v * 10000) / 10000) : String(v);
+    return v;
+  }
+
+  /**
+   * Documento, localizador e árvores da apresentação com as variáveis dela (em cache por revisão
+   * e valores). Fora da apresentação, os do arquivo.
+   */
+  presentView(): PresentView {
+    const vars = this.presenting?.vars ?? {};
+    const key = `${this.model.revision}:${JSON.stringify(vars)}:${JSON.stringify(this.doc.settings?.modes ?? {})}`;
+    if (this.presentCache?.key === key) return this.presentCache.view;
+    const doc = withValues(this.doc, vars);
+    const modes = doc.settings?.modes ?? {};
+    const value = (id: string): PlainValue | undefined => {
+      const v = resolveVariable(doc, id, modes);
+      return typeof v === 'object' ? undefined : v;
+    };
+    const base = this.finder;
+    const finder: FindComponent = Object.assign((id: string, library?: string) => base(id, library), { setOf: base.setOf });
+    finder.bind = (n: SceneNode) => applyBindings(n, value, finder);
+    const cache = new Map<string, SceneNode>();
+    const measureText = this.host?.measureText;
+    const resolve = (n: SceneNode): SceneNode => {
+      if (n.type !== 'instance') return this.resolve(n);
+      const k = `${n.id}:${n.width}x${n.height}:${n.componentId}:${overridesKey(n.overrides)}`;
+      let r = cache.get(k);
+      if (!r) cache.set(k, (r = resolveInstance(n, finder, measureText) ?? missingComponent(n)));
+      if (r.x !== n.x || r.y !== n.y || r.rotation !== n.rotation) return { ...r, x: n.x, y: n.y, rotation: n.rotation } as SceneNode;
+      return r;
+    };
+    const layout = { measureText, measureInstance: (n: InstanceNode) => naturalInstanceSize(n, finder, measureText), changes: [] };
+    const bind = (n: SceneNode) => bindTree(n, (x) => applyBindings(x, value, finder), { ...layout, changes: [] });
+    const view: PresentView = { doc, finder, value, resolve, bind };
+    this.presentCache = { key, view };
+    return view;
   }
 
   presentBack(): void {
@@ -2465,7 +2760,9 @@ export class Editor {
   stopPresenting(): void {
     if (!this.presenting) return;
     const screen = this.presenting.screen;
+    // as variáveis da apresentação são descartadas
     this.presenting = null;
+    this.presentCache = null;
     if (this.model.index.get(screen)) this.select([screen]);
     this.emit('ui');
   }
@@ -2492,6 +2789,14 @@ export class Editor {
     const value = key === 'visible' ? (current ? false : undefined) : current ? undefined : true;
     this.run(key === 'visible' ? (current ? 'Ocultar' : 'Mostrar') : current ? 'Desbloquear' : 'Bloquear', nodes.map((n) => ({ op: 'set', id: n.id, key, value }) as Op));
     if (key === 'locked' && !current) this.select([]);
+  }
+
+  /** Liga ou desliga a máscara nas camadas selecionadas (ela recorta as camadas acima, no mesmo pai). */
+  toggleMask(ids = this.selection): void {
+    const nodes = ids.map((id) => this.model.index.get(id)).filter(Boolean) as SceneNode[];
+    if (!nodes.length) return;
+    const on = nodes.every((n) => n.mask);
+    this.run(on ? 'Remover máscara' : 'Usar como máscara', nodes.map((n) => ({ op: 'set', id: n.id, key: 'mask', value: on ? undefined : 'alpha' }) as Op));
   }
 
   moveInto(id: string, parent: string, index: number): void {

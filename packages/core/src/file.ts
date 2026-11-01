@@ -76,8 +76,8 @@ export const COMPACT_FROM = 40000;
 /** Converte um documento para o texto do arquivo .zal. */
 export function serialize(doc: ZalDocument): string {
   // ordem fixa das chaves de topo: o conteúdo de design primeiro, as imagens por último
-  const { format, version, id, name, settings, pages, variables, styles, libraries, meta, comments, versions, assets } = doc;
-  const ordered = { format, version, id, name, settings, pages, variables, styles, libraries, meta, comments: comments?.length ? comments : undefined, versions: versions?.length ? versions : undefined, assets };
+  const { format, version, id, name, settings, pages, variables, styles, libraries, meta, comments, issues, versions, assets } = doc;
+  const ordered = { format, version, id, name, settings, pages, variables, styles, libraries, meta, comments: comments?.length ? comments : undefined, issues: issues?.length ? issues : undefined, versions: versions?.length ? versions : undefined, assets };
   // arquivos enormes ficam compactos: com indentação passariam do tamanho máximo de texto
   let count = 0;
   for (const p of pages) {
@@ -189,6 +189,7 @@ export function buildLibrary(source: ZalDocument, path: string): LinkedLibrary {
   const used = new Set<string>();
   walk(components as SceneNode[], (n) => {
     for (const f of [...(n.fills ?? []), ...(n.strokes ?? []).map((s) => s.paint)]) if (f.type === 'image') used.add(f.asset);
+    if (n.type === 'instance') for (const o of Object.values(n.overrides ?? {})) for (const f of [...(o.fills ?? []), ...(o.strokes ?? []).map((s) => s.paint)]) if (f.type === 'image') used.add(f.asset);
   });
   const assets = Object.fromEntries(Object.entries(source.assets).filter(([k]) => used.has(k)));
   const styles = source.styles ?? [];

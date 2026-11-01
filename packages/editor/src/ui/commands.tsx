@@ -3,7 +3,7 @@ import type { ReactNode } from 'react';
 import {
   Copy, Scissors, Clipboard, CopyPlus, Trash2, Group, Ungroup, Frame, Component, Unlink, Rows3, Eye, Lock,
   FilePlus, FolderOpen, Save, ImagePlus, Download, ZoomIn, ZoomOut, Maximize2, Scan, Keyboard, Info, RefreshCw, Settings, Undo2, Redo2, Grid3x3, Magnet, Variable, AppWindow, X,
-  FileInput, History, Search, MessageCircle, Image as ImageIcon, Code, LayoutTemplate, PencilLine, FolderDown, FlipHorizontal2, FlipVertical2, SquaresUnite, SquaresSubtract, SquaresIntersect, SquaresExclude, PenTool, Spline, Ruler, LayoutGrid, Play, FileText, Layers2, SquarePlus, SquareDashed,
+  FileInput, History, Search, MessageCircle, Image as ImageIcon, Code, LayoutTemplate, PencilLine, FolderDown, FlipHorizontal2, FlipVertical2, SquaresUnite, SquaresSubtract, SquaresIntersect, SquaresExclude, PenTool, Spline, Ruler, LayoutGrid, Play, FileText, Layers2, SquarePlus, SquareDashed, SquareSquare,
 } from 'lucide-react';
 import type { Editor, Tool } from '../editor';
 import { isMac } from './hooks';
@@ -114,6 +114,7 @@ export const COMMANDS: Command[] = [
   { id: 'obj.forward', label: 'Avançar', keys: ['Mod+]'], run: (ed) => ed.reorder('forward'), enabled: canMove(1) },
   { id: 'obj.backward', label: 'Recuar', keys: ['Mod+['], run: (ed) => ed.reorder('backward'), enabled: canMove(-1) },
   { id: 'obj.back', label: 'Enviar para trás', keys: ['Mod+Shift+['], run: (ed) => ed.reorder('back'), enabled: canMove(-1) },
+  { id: 'obj.mask', label: 'Usar como máscara', keys: ['Mod+Alt+M'], icon: <SquareSquare size={14} />, run: (ed) => ed.toggleMask(), enabled: hasSel, labelFor: (ed) => (ed.selectedNodes().every((n) => n.mask) ? 'Remover máscara' : 'Usar como máscara') },
   { id: 'obj.hide', label: 'Mostrar/ocultar', keys: ['Mod+Shift+H'], icon: <Eye size={14} />, run: (ed) => ed.toggle('visible'), enabled: hasSel, labelFor: (ed) => (allHidden(ed) ? 'Mostrar' : 'Ocultar') },
   { id: 'obj.lock', label: 'Bloquear/desbloquear', keys: ['Mod+Shift+L'], icon: <Lock size={14} />, run: (ed) => ed.toggle('locked'), enabled: hasSel, labelFor: (ed) => (allLocked(ed) ? 'Desbloquear' : 'Bloquear') },
   { id: 'obj.alignLeft', label: 'Alinhar à esquerda', keys: ['Alt+A'], run: (ed) => ed.align('left'), enabled: hasSel },

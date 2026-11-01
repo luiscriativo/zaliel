@@ -16,4 +16,5 @@ export * from './grids';
 export * from './prototype';
 export * from './pdf';
 export * from './versions';
+export * from './issues';
 export * from './import';

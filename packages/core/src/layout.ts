@@ -287,8 +287,14 @@ export function applyConstraints(frame: ContainerNode, oldW: number, oldH: numbe
   const dw = frame.width - oldW;
   const dh = frame.height - oldH;
   if (!dw && !dh) return;
-  for (const c of frame.children) {
-    if (frame.layout && !c.absolute) continue; // em auto layout só os absolutos seguem constraints
+  // ox, oy: onde fica o pai do nó dentro do frame. Filhos de grupos seguem as constraints em relação
+  // ao frame (como no Figma); o grupo depois volta a envolver os filhos.
+  const constrain = (c: SceneNode, ox: number, oy: number) => {
+    if (c.type === 'group' && c.children.length) {
+      for (const k of c.children) constrain(k, ox + c.x, oy + c.y);
+      fitGroup(c, ctx);
+      return;
+    }
     const h = c.constraints?.horizontal ?? 'left';
     const v = c.constraints?.vertical ?? 'top';
     const w0 = c.width, h0 = c.height;
@@ -297,7 +303,7 @@ export function applyConstraints(frame: ContainerNode, oldW: number, oldH: numbe
     else if (h === 'left-right') set(ctx, c, 'width', c.width + dw);
     else if (h === 'scale' && oldW) {
       const k = frame.width / oldW;
-      set(ctx, c, 'x', c.x * k);
+      set(ctx, c, 'x', (ox + c.x) * k - ox);
       set(ctx, c, 'width', c.width * k);
     }
     if (v === 'bottom') set(ctx, c, 'y', c.y + dh);
@@ -305,17 +311,22 @@ export function applyConstraints(frame: ContainerNode, oldW: number, oldH: numbe
     else if (v === 'top-bottom') set(ctx, c, 'height', c.height + dh);
     else if (v === 'scale' && oldH) {
       const k = frame.height / oldH;
-      set(ctx, c, 'y', c.y * k);
+      set(ctx, c, 'y', (oy + c.y) * k - oy);
       set(ctx, c, 'height', c.height * k);
     }
     const resized = c.width !== w0 || c.height !== h0;
     // o desenho do vetor está nas coordenadas da caixa: acompanha a caixa (escala ou esticar)
-    if (c.type === 'path' && w0 && h0 && resized) {
-      const d = scalePath(c.d, c.width / w0, c.height / h0);
+    // (linhas retas têm um dos lados zero: esse eixo fica como está)
+    if (c.type === 'path' && (w0 || h0) && resized) {
+      const d = scalePath(c.d, w0 ? c.width / w0 : 1, h0 ? c.height / h0 : 1);
       ctx.changes.push({ id: c.id, key: 'd', old: c.d, value: d });
       c.d = d;
     }
     // frame de dentro que mudou de tamanho: os filhos dele seguem as próprias constraints (como no Figma)
     if (resized && (c.type === 'frame' || c.type === 'component') && !c.layout) applyConstraints(c, w0, h0, ctx);
+  };
+  for (const c of frame.children) {
+    if (frame.layout && !c.absolute) continue; // em auto layout só os absolutos seguem constraints
+    constrain(c, 0, 0);
   }
 }

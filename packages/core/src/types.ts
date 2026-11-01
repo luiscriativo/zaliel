@@ -62,6 +62,8 @@ export type Paint =
       type: 'image';
       asset: string; // chave em document.assets
       scaleMode: 'fill' | 'fit' | 'stretch' | 'tile';
+      /** Com "stretch": parte da imagem (0..1) que aparece esticada na caixa (o "Crop" do Figma). */
+      crop?: { x: number; y: number; width: number; height: number };
       opacity?: number;
       visible?: boolean;
       blendMode?: BlendMode;
@@ -112,6 +114,7 @@ export interface AutoLayout {
   wrap?: boolean;
   /** Espaço entre linhas quando há quebra. */
   crossGap?: number;
+  /** Empilhamento: a primeira camada fica por cima das seguintes (“primeiro por cima” do Figma). */
   reverseZIndex?: boolean;
 }
 
@@ -138,6 +141,8 @@ export interface TextStyle {
   verticalAlign?: 'top' | 'middle' | 'bottom';
   decoration?: 'none' | 'underline' | 'strikethrough';
   case?: 'none' | 'upper' | 'lower' | 'title';
+  /** Corta o texto com reticências depois desta quantidade de linhas (0 ou vazio = sem limite). */
+  maxLines?: number;
 }
 
 export interface BaseNode {
@@ -165,8 +170,16 @@ export interface BaseNode {
   sizing?: Sizing;
   /** Ignora o auto layout do pai e fica em posição absoluta. */
   absolute?: boolean;
+  /**
+   * Máscara: o nó não aparece e recorta as camadas acima dele no mesmo pai (até a próxima máscara).
+   * alpha: pela transparência do desenho · outline: só pela forma · luminance: pelo claro/escuro (branco mostra).
+   */
+  mask?: 'alpha' | 'outline' | 'luminance';
   constraints?: Constraints;
-  /** Variáveis ligadas a propriedades (ex.: { "opacity": "var-id" }). */
+  /**
+   * Variáveis ligadas a propriedades (ex.: { "opacity": "var-id" }). Valem na apresentação do protótipo:
+   * `visible`, `text`, `width`, `height`, `opacity`, `rotation`, `cornerRadius` e `variant:<Eixo>` (instâncias).
+   */
   bindings?: Record<string, string>;
   /** Estilos ligados (o valor também fica gravado no nó). */
   styles?: NodeStyles;
@@ -197,6 +210,8 @@ export interface ContainerNode extends BaseNode {
   grids?: LayoutGrid[];
   /** Frame dentro de um componente: área livre onde cada instância coloca o próprio conteúdo. */
   slot?: SlotDef;
+  /** Só em árvores resolvidas (não vai para o arquivo): o componente que esta instância mostra. */
+  instanceOf?: string;
   /** Conteúdo de um slot guardado na instância: id do frame-slot dentro do componente. */
   slotOf?: string;
 }
@@ -269,25 +284,67 @@ export type Style =
 
 export type Transition = 'instant' | 'dissolve' | 'slide-left' | 'slide-right' | 'slide-up' | 'slide-down';
 
-export type OverlayPosition = 'center' | 'top' | 'bottom' | 'left' | 'right' | 'top-left' | 'top-right' | 'bottom-left' | 'bottom-right';
+export type OverlayPosition = 'center' | 'top' | 'bottom' | 'left' | 'right' | 'top-left' | 'top-right' | 'bottom-left' | 'bottom-right' | 'manual';
+
+/**
+ * Quando a interação acontece. click: ao clicar · hover: enquanto o mouse está em cima (desfaz ao sair) ·
+ * press: enquanto o botão está apertado (desfaz ao soltar) · mouse-enter / mouse-leave: ao entrar / sair com o mouse ·
+ * after-delay: `delay` ms depois que a tela (ou sobreposição) aparece · drag: ao arrastar a camada.
+ * Várias interações com o mesmo gatilho acontecem em ordem (como as várias ações de uma interação no Figma).
+ */
+export type InteractionTrigger = 'click' | 'hover' | 'press' | 'mouse-enter' | 'mouse-leave' | 'after-delay' | 'drag';
+
+/** Operações das expressões: `not`, `negate`, `truthy` e `text` têm um argumento; as outras, dois ou mais. */
+export type ExprOp =
+  | 'not' | 'negate' | 'truthy' | 'text'
+  | 'add' | 'subtract' | 'multiply' | 'divide'
+  | 'equals' | 'not-equals' | 'less' | 'less-equal' | 'greater' | 'greater-equal'
+  | 'and' | 'or';
+
+/** Valor calculado na apresentação: um literal, o valor atual de uma variável ou uma operação. */
+export type Expr = { value: string | number | boolean } | { variable: string } | { op: ExprOp; args: Expr[] };
+
+/** Uma ação sem o gatilho (passo de uma condição). */
+export type InteractionStep = Omit<Interaction, 'trigger' | 'delay'>;
 
 export interface Interaction {
-  trigger: 'click';
-  /** navigate: troca de tela · overlay: abre um frame por cima (modal) · close: fecha a sobreposição · back: volta. */
-  action: 'navigate' | 'back' | 'overlay' | 'close';
-  /** Frame de destino (id de um frame do topo da página). */
+  trigger: InteractionTrigger;
+  /** after-delay: espera em ms. */
+  delay?: number;
+  /**
+   * navigate: troca de tela · overlay: abre um frame por cima (modal) · swap-overlay: troca a sobreposição de cima por outra ·
+   * close: fecha a sobreposição · back: volta · url: abre um link no navegador ·
+   * change-to: a instância (componente interativo) passa a mostrar outra variante do mesmo conjunto ·
+   * set-variable: muda o valor de `variable` para `value` · conditional: se `condition`, faz `then`; senão, `else`.
+   */
+  action: 'navigate' | 'back' | 'overlay' | 'swap-overlay' | 'close' | 'url' | 'change-to' | 'set-variable' | 'conditional';
+  /** Frame de destino (navigate/overlay/swap-overlay) ou variante (change-to). */
   target?: string;
+  /** Endereço (só com action "url"). */
+  url?: string;
   transition?: Transition;
   /** Duração da transição em ms. */
   duration?: number;
-  /** Como a sobreposição aparece (só com action "overlay"). */
+  /** Como a sobreposição aparece (com action "overlay" e "swap-overlay"). */
   overlay?: {
     position?: OverlayPosition;
+    /** Posição "manual": deslocamento em relação ao canto da camada que abriu a sobreposição. */
+    offset?: { x: number; y: number };
     /** Cor do fundo atrás da sobreposição (#rrggbbaa). Vazio = sem fundo. */
     background?: string;
     /** Fechar ao clicar fora dela. */
     closeOutside?: boolean;
   };
+  /** set-variable: variável que muda. */
+  variable?: string;
+  /** set-variable: novo valor (pode usar o valor atual, como em "inverter" ou "somar 1"). */
+  value?: Expr;
+  /** conditional: condição testada na hora. */
+  condition?: Expr;
+  /** conditional: ações quando a condição vale (em ordem). */
+  then?: InteractionStep[];
+  /** conditional: ações quando não vale. */
+  else?: InteractionStep[];
 }
 
 export interface Guide {
@@ -358,12 +415,21 @@ export interface InstanceOverride {
   opacity?: number;
   /** Troca de componente aninhado (instance swap). */
   componentId?: string;
+  /** Biblioteca do componente trocado. Vazio procura no arquivo e em todas as bibliotecas; sem o campo, fica a da instância aninhada. */
+  library?: string;
   /** Tamanho e comportamento dentro do auto layout, só nesta instância. */
   sizing?: Sizing;
   width?: number;
   height?: number;
   /** Textos: como a caixa acompanha o conteúdo. */
   autoResize?: TextNode['autoResize'];
+  /** Textos: campos do estilo trocados só nesta instância (fonte, tamanho, alinhamento…). */
+  style?: Partial<TextStyle>;
+  /** Containers com auto layout: campos do layout trocados só nesta instância. */
+  layout?: Partial<AutoLayout>;
+  cornerRadius?: BaseNode['cornerRadius'];
+  /** Variáveis ligadas a propriedades do nó, só nesta instância (como `bindings` dos nós). */
+  bindings?: Record<string, string>;
 }
 
 export interface InstanceNode extends BaseNode {
@@ -458,6 +524,27 @@ export interface ZalDocument {
   comments?: DocComment[];
   /** Versões guardadas dentro do arquivo (o histórico). */
   versions?: DocVersion[];
+  /** Pendências para resolver depois (o que a importação não trouxe igual, fontes que faltam…). */
+  issues?: DocIssue[];
+}
+
+/**
+ * Pendência do arquivo. `font`: uma fonte que não está instalada (dá para trocar por outra);
+ * `import`: algo que a importação não converteu igual (dá para localizar as camadas e marcar como visto).
+ */
+export interface DocIssue {
+  id: string;
+  kind: 'font' | 'import';
+  title: string;
+  /** Fonte que falta (kind "font"). */
+  family?: string;
+  /** Camadas envolvidas (para localizar no canvas). */
+  nodes?: string[];
+  /** Quantas vezes aconteceu (pode ser mais que as camadas guardadas). */
+  count?: number;
+  /** De onde veio (nome do arquivo importado). */
+  source?: string;
+  createdAt: number;
 }
 
 /** Resposta dentro de um comentário. */

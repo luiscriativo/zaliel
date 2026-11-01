@@ -4,6 +4,7 @@ import { textSegments, type TextSegment } from './text';
 import { parseHex } from './util';
 import { resolvePaint } from './variables';
 import { acceptsStrokeSides, sideStrokeGeometry, strokeSides } from './strokes';
+import { paintOrder } from './document';
 
 /** Caminho SVG de polígono/estrela inscrito na caixa w×h. */
 export function polygonPath(n: Pick<ShapeNode, 'type' | 'points' | 'innerRadius'>, w: number, h: number): string {
@@ -70,7 +71,9 @@ function paintAttr(ctx: SvgCtx, p: Paint, node: SceneNode, prop: 'fill' | 'strok
   const asset = ctx.doc.assets[img.asset];
   if (!asset) return `${prop}="none"`;
   const ar = img.scaleMode === 'fit' ? 'xMidYMid meet' : img.scaleMode === 'stretch' ? 'none' : 'xMidYMid slice';
-  ctx.defs.push(`<pattern id="${id}" patternContentUnits="objectBoundingBox" width="1" height="1"><image href="data:${asset.mime};base64,${asset.data}" width="1" height="1" preserveAspectRatio="${ar}"/></pattern>`);
+  const c = img.scaleMode === 'stretch' && img.crop && img.crop.width > 0 && img.crop.height > 0 ? img.crop : null;
+  const box = c ? `x="${-c.x / c.width}" y="${-c.y / c.height}" width="${1 / c.width}" height="${1 / c.height}"` : 'width="1" height="1"';
+  ctx.defs.push(`<pattern id="${id}" patternContentUnits="objectBoundingBox" width="1" height="1"><image href="data:${asset.mime};base64,${asset.data}" ${box} preserveAspectRatio="${ar}"/></pattern>`);
   void node;
   return `${prop}="url(#${id})"`;
 }
@@ -151,6 +154,29 @@ function segmentAttrs(g: TextSegment, base: TextStyle): string {
   return a;
 }
 
+/** Filhos em ordem; uma máscara vira <mask> e envolve as camadas acima dela (até a próxima máscara). */
+function childrenToSvg(ctx: SvgCtx, list: SceneNode[], resolve: (n: SceneNode) => SceneNode): string {
+  let out = '';
+  for (let i = 0; i < list.length; i++) {
+    const m = list[i];
+    if (!m.mask || m.visible === false) {
+      out += nodeToSvg(ctx, m, resolve);
+      continue;
+    }
+    let j = i + 1;
+    while (j < list.length && !list[j].mask) j++;
+    const id = `z${ctx.n++}`;
+    // contorno: só a forma, opaca
+    const shape: SceneNode = m.mask === 'outline'
+      ? ({ ...m, mask: undefined, opacity: 1, fills: [{ type: 'solid', color: '#ffffff' }], strokes: undefined, effects: undefined, ...('children' in m ? { children: [] } : {}) } as SceneNode)
+      : ({ ...m, mask: undefined } as SceneNode);
+    ctx.defs.push(`<mask id="${id}" maskUnits="userSpaceOnUse" style="mask-type:${m.mask === 'luminance' ? 'luminance' : 'alpha'}">${nodeToSvg(ctx, shape, resolve)}</mask>`);
+    out += `<g mask="url(#${id})">${list.slice(i + 1, j).map((c) => nodeToSvg(ctx, c, resolve)).join('')}</g>`;
+    i = j - 1;
+  }
+  return out;
+}
+
 function nodeToSvg(ctx: SvgCtx, n: SceneNode, resolve: (n: SceneNode) => SceneNode): string {
   if (n.visible === false) return '';
   n = resolve(n);
@@ -198,7 +224,7 @@ function nodeToSvg(ctx: SvgCtx, n: SceneNode, resolve: (n: SceneNode) => SceneNo
   } else {
     for (const f of fills) body += shapeElement(n, paintAttr(ctx, f, n, 'fill'));
     if ('children' in n && n.children.length) {
-      let inner = n.children.map((c) => nodeToSvg(ctx, c, resolve)).join('');
+      let inner = childrenToSvg(ctx, paintOrder(n), resolve);
       if (n.clip && n.type !== 'group') {
         const id = `z${ctx.n++}`;
         ctx.defs.push(`<clipPath id="${id}">${shapeElement(n, '')}</clipPath>`);

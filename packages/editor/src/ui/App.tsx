@@ -7,6 +7,7 @@ import { DesignPanel } from './DesignPanel';
 import { CanvasView } from './CanvasView';
 import { Home } from './Home';
 import { Dialogs } from './Dialogs';
+import { ImportProgress } from './ImportProgress';
 import { Presentation } from './Present';
 import { TabBar } from './Tabs';
 import { comboOf, findCommand, TOOL_KEYS } from './commands';
@@ -111,6 +112,7 @@ export function App({ assets }: { assets: HostAssets }) {
       <StatusBar />
       <Toasts />
       <Dialogs />
+      <ImportProgress />
       {ed.presenting && <Presentation />}
     </div>
   );

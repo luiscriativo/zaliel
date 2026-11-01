@@ -11,22 +11,79 @@ export interface ImportReport {
   fonts: string[];
   /** Contagem de camadas por tipo de origem. */
   counts: Record<string, number>;
+  /** Bibliotecas criadas ou completadas no disco. */
+  libraries?: ImportedLibrary[];
+  /** Os mesmos avisos com as camadas envolvidas (viram pendências do arquivo). */
+  details?: ImportWarning[];
 }
 
 export interface ImportResult {
   doc: ZalDocument;
   report: ImportReport;
+  /** .fig: bibliotecas do Figma que vieram no arquivo (já ligadas em `doc.libraries`). */
+  figmaLibraries?: FigmaLibraryInfo[];
 }
 
-/** Acumula avisos sem repetir a mesma frase. */
+/** Etapas da importação, na ordem em que acontecem. */
+export const IMPORT_STAGES = ['read', 'decode', 'convert', 'libraries', 'open'] as const;
+export type ImportStage = (typeof IMPORT_STAGES)[number];
+
+/** Aviso de andamento da importação (`done`/`total`: páginas convertidas, por exemplo). */
+export interface ImportProgress {
+  stage: ImportStage;
+  /** Nome do arquivo sendo importado. */
+  name?: string;
+  detail?: string;
+  done?: number;
+  total?: number;
+}
+
+export type ProgressFn = (p: ImportProgress) => void;
+
+/** Biblioteca do Figma encontrada no arquivo importado. */
+export interface FigmaLibraryInfo {
+  /** Id da biblioteca no Zaliel (o mesmo em todos os arquivos que a usam). */
+  id: string;
+  /** Chave da biblioteca no Figma. */
+  key: string;
+  name: string;
+  /** O nome veio do arquivo (e não é o provisório). */
+  named: boolean;
+}
+
+/** Biblioteca gravada em disco durante a importação (para o relatório). */
+export interface ImportedLibrary {
+  name: string;
+  path: string;
+  /** Componentes que a biblioteca passou a ter / que foram atualizados nesta importação. */
+  added: number;
+  updated: number;
+  total: number;
+  created: boolean;
+}
+
+/** Acumula avisos sem repetir a mesma frase (e as camadas de cada um, para localizar depois). */
 export class Warnings {
-  private seen = new Map<string, number>();
-  add(text: string): void {
-    this.seen.set(text, (this.seen.get(text) ?? 0) + 1);
+  private seen = new Map<string, { count: number; nodes: Set<string> }>();
+  add(text: string, nodeId?: string): void {
+    let w = this.seen.get(text);
+    if (!w) this.seen.set(text, (w = { count: 0, nodes: new Set() }));
+    w.count++;
+    if (nodeId && w.nodes.size < 500) w.nodes.add(nodeId);
   }
   list(): string[] {
-    return [...this.seen].map(([t, n]) => (n > 1 ? `${t} (${n}×)` : t));
+    return [...this.seen].map(([t, w]) => (w.count > 1 ? `${t} (${w.count}×)` : t));
   }
+  details(): ImportWarning[] {
+    return [...this.seen].map(([text, w]) => ({ text, count: w.count, nodes: [...w.nodes] }));
+  }
+}
+
+/** Aviso da importação com as camadas envolvidas. */
+export interface ImportWarning {
+  text: string;
+  count: number;
+  nodes: string[];
 }
 
 export function newDocument(name: string, pages: Page[]): ZalDocument {
@@ -147,20 +204,21 @@ export const r2 = (v: number) => Math.round(v * 100) / 100;
 
 /**
  * Posição (x, y) e rotação no formato do Zaliel (rotação em torno do centro) a partir de uma
- * matriz que gira em torno do canto superior esquerdo. Espelhamentos não entram (devolve `flipped`).
+ * matriz que gira em torno do canto superior esquerdo. Matriz espelhada (`flipped`): vira um
+ * espelhamento horizontal (`flipX` no Zaliel) seguido da rotação, no mesmo lugar.
  */
 export function placement(m: Mat, w: number, h: number): { x: number; y: number; rotation?: number; flipped: boolean } {
   const [a, b, c, d, e, f] = m;
-  const det = a * d - b * c;
-  const len = Math.hypot(a, b) || 1;
-  const cos = a / len, sin = b / len;
-  const deg = (Math.atan2(sin, cos) * 180) / Math.PI;
+  const flipped = a * d - b * c < 0;
+  // sem o espelhamento horizontal sobra só a rotação
+  const ra = flipped ? -a : a, rb = flipped ? -b : b;
+  const deg = (Math.atan2(rb, ra) * 180) / Math.PI;
   const rot = Math.abs(deg) < 0.01 ? 0 : deg;
-  if (!rot) return { x: r2(e), y: r2(f), flipped: det < 0 };
-  // o canto (0,0) tem que cair em (e, f) girando em torno do centro
-  const x = e - w / 2 + (cos * w) / 2 - (sin * h) / 2;
-  const y = f - h / 2 + (sin * w) / 2 + (cos * h) / 2;
-  return { x: r2(x), y: r2(y), rotation: r2(rot), flipped: det < 0 };
+  if (!rot && !flipped) return { x: r2(e), y: r2(f), flipped };
+  // o centro da caixa tem que cair onde a matriz leva o centro
+  const x = e - w / 2 + (a * w) / 2 + (c * h) / 2;
+  const y = f - h / 2 + (b * w) / 2 + (d * h) / 2;
+  return { x: r2(x), y: r2(y), ...(rot ? { rotation: r2(rot) } : {}), flipped };
 }
 
 /** Conta camadas de uma árvore (para o relatório). */
