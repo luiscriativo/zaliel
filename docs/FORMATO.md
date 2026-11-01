@@ -17,12 +17,13 @@ Um arquivo `.zal` é texto **UTF-8 com JSON indentado**. Ele abre em qualquer ed
 | `libraries` | lista | Bibliotecas ligadas, com cópia dos componentes. |
 | `meta` | objeto | Livre. O editor preserva sem interpretar (útil para outras ferramentas). |
 | `comments` | lista | Comentários (veja abaixo). Opcional. |
+| `issues` | lista | Pendências para resolver depois (veja abaixo). Opcional. |
 | `versions` | lista | Histórico de versões (veja abaixo). Opcional. |
 | `assets` | objeto | Imagens em base64, por chave. Fica por último no arquivo para não atrapalhar a leitura. |
 
 ## Nós
 
-Campos comuns: `id`, `type`, `name`, `x`, `y`, `width`, `height` (relativos ao pai), `rotation` (graus, em torno do centro), `flipX`/`flipY` (espelhado em torno do centro, antes da rotação), `opacity`, `visible`, `locked`, `blendMode`, `fills`, `strokes`, `effects`, `cornerRadius` (número ou `[se, sd, id, ie]`), `sizing` (`{ horizontal, vertical }` com `fixed`/`hug`/`fill`), `absolute`, `constraints`, `styles` (estilos ligados, veja abaixo), `propRefs` (propriedades de componente que controlam o nó), `interactions` (protótipo), `meta`.
+Campos comuns: `id`, `type`, `name`, `x`, `y`, `width`, `height` (relativos ao pai), `rotation` (graus, em torno do centro), `flipX`/`flipY` (espelhado em torno do centro, antes da rotação), `opacity`, `visible`, `locked`, `blendMode`, `fills`, `strokes`, `effects`, `cornerRadius` (número ou `[se, sd, id, ie]`), `sizing` (`{ horizontal, vertical }` com `fixed`/`hug`/`fill`), `absolute`, `constraints`, `mask` (veja Máscaras), `styles` (estilos ligados, veja abaixo), `propRefs` (propriedades de componente que controlam o nó), `bindings` (variáveis ligadas, veja Variáveis), `interactions` (protótipo), `meta`.
 
 | `type` | Campos próprios |
 |---|---|
@@ -33,8 +34,8 @@ Campos comuns: `id`, `type`, `name`, `x`, `y`, `width`, `height` (relativos ao p
 | `rect`, `ellipse`, `line` | — (a linha usa `width` como comprimento e `rotation` como ângulo) |
 | `polygon`, `star` | `points`, `innerRadius` (estrela, 0–1) |
 | `path` | `d` (caminho SVG em coordenadas locais), `fillRule` |
-| `text` | `text`, `style` (`family`, `weight`, `italic`, `size`, `lineHeight`, `letterSpacing`, `align`, `verticalAlign`, `decoration`, `case`), `autoResize` (`width`/`height`/`none`), `textPath` (texto em caminho: `{ "d": "M0 100 Q100 0 200 100", "start": 10, "flip": false }`, com `d` nas coordenadas do texto e `start` em % do comprimento) |
-| `instance` | `componentId`, `library` (opcional), `props` (valor de cada propriedade do componente, por id), `overrides` (por id de nó do componente: `text`, `fills`, `strokes`, `visible`, `opacity`, `componentId`, `sizing`, `width`, `height`, `autoResize`) |
+| `text` | `text`, `style` (`family`, `weight`, `italic`, `size`, `lineHeight`, `letterSpacing`, `align`, `verticalAlign`, `decoration`, `case`, `maxLines` — corta com reticências depois de N linhas), `autoResize` (`width`/`height`/`none`), `textPath` (texto em caminho: `{ "d": "M0 100 Q100 0 200 100", "start": 10, "flip": false }`, com `d` nas coordenadas do texto e `start` em % do comprimento) |
+| `instance` | `componentId`, `library` (opcional), `props` (valor de cada propriedade do componente, por id), `overrides` (por id de nó do componente: `text`, `fills`, `strokes`, `visible`, `opacity`, `componentId` e `library` (troca de componente; `library` vazio procura no arquivo e em todas as bibliotecas), `sizing`, `width`, `height`, `autoResize`, `style` (campos do estilo do texto), `layout` (campos do auto layout), `cornerRadius`, `bindings` (variáveis ligadas só nesta instância)) |
 
 ### Auto layout (`layout`)
 
@@ -44,11 +45,13 @@ Campos comuns: `id`, `type`, `name`, `x`, `y`, `width`, `height` (relativos ao p
 
 As posições dos filhos ficam gravadas no arquivo já calculadas. Quem lê o arquivo sem o motor de layout vê o resultado certo.
 
+Opcionais: `wrap` (quebra linha), `crossGap` (espaço entre linhas com quebra) e `reverseZIndex` (empilhamento “primeira camada por cima”: os filhos são desenhados de trás para a frente — o primeiro da lista fica por cima — sem mudar a ordem da lista nem o layout; vale também para o clique no canvas e para as áreas do protótipo).
+
 ### Pinturas (`fills`, `strokes[].paint`)
 
 - `{ "type": "solid", "color": "#rrggbb[aa]", "opacity": 1, "variable": "id-opcional" }`
 - `{ "type": "linear" | "radial" | "angular", "stops": [{ "offset": 0, "color": "#..." }], "handles": { "from": {x,y}, "to": {x,y} } }` (alças normalizadas de 0 a 1)
-- `{ "type": "image", "asset": "chave", "scaleMode": "fill" | "fit" | "stretch" | "tile" }`
+- `{ "type": "image", "asset": "chave", "scaleMode": "fill" | "fit" | "stretch" | "tile", "crop": { "x": 0, "y": 0.2, "width": 1, "height": 0.6 } }` (`crop`, opcional e só com `stretch`: a parte da imagem, de 0 a 1, que aparece esticada na caixa)
 
 ### Efeitos
 
@@ -89,10 +92,16 @@ O nó `boolean` guarda as formas originais (continuam editáveis). O desenho é 
 ### Protótipo (`interactions`)
 
 ```json
-[{ "trigger": "click", "action": "navigate", "target": "id-do-frame", "transition": "slide-left", "duration": 300 }]
+[
+  { "trigger": "click", "action": "navigate", "target": "id-do-frame", "transition": "slide-left", "duration": 300 },
+  { "trigger": "hover", "action": "change-to", "target": "id-da-variante-hover" },
+  { "trigger": "after-delay", "delay": 2000, "action": "url", "url": "https://exemplo.com" }
+]
 ```
 
-`action` é `navigate` (com `target`, um frame do topo da página), `overlay` (abre o frame `target` por cima da tela, como um modal), `close` (fecha a sobreposição de cima) ou `back` (fecha a sobreposição aberta ou volta para a tela anterior). Transições: `instant`, `dissolve`, `slide-left`, `slide-right`, `slide-up`, `slide-down`.
+Uma camada pode ter várias interações; as que têm o mesmo gatilho acontecem em ordem, de cima para baixo (como as várias ações de uma interação no Figma). `trigger`: `click` (ao clicar), `hover` (enquanto o mouse está em cima: desfaz ao sair), `press` (enquanto pressiona: desfaz ao soltar), `drag` (ao arrastar a camada; o clique de quando solta não conta), `mouse-enter` / `mouse-leave` (ao entrar / sair com o mouse) e `after-delay` (`delay` ms depois que a camada aparece — na tela, numa sobreposição ou porque uma variável a mostrou).
+
+`action`: `navigate` (com `target`, um frame do topo da página), `overlay` (abre o frame `target` por cima da tela, como um modal), `swap-overlay` (troca a sobreposição de cima pelo frame `target`), `close` (fecha a sobreposição de cima), `back` (fecha a sobreposição aberta ou volta para a tela anterior), `url` (abre `url` no navegador; só `http`, `https` e `mailto`), `change-to` (componente interativo: a instância passa a mostrar a variante `target` do mesmo conjunto), `set-variable` e `conditional` (veja abaixo). Transições: `instant`, `dissolve`, `slide-left`, `slide-right`, `slide-up`, `slide-down`.
 
 Uma sobreposição pode ter `overlay`:
 
@@ -100,7 +109,39 @@ Uma sobreposição pode ter `overlay`:
 { "position": "bottom", "background": "#00000066", "closeOutside": true }
 ```
 
-`position`: `center`, `top`, `bottom`, `left`, `right`, `top-left`, `top-right`, `bottom-left`, `bottom-right`. `background` vazio deixa a tela de baixo sem escurecer.
+`position`: `center`, `top`, `bottom`, `left`, `right`, `top-left`, `top-right`, `bottom-left`, `bottom-right` ou `manual` (com `offset: { "x", "y" }`: distância do canto da camada que abriu a sobreposição). `background` vazio deixa a tela de baixo sem escurecer.
+
+#### Variáveis e condições
+
+A apresentação tem um estado próprio das variáveis: começa com os valores do modo que está sendo exibido (`settings.modes`), muda com as interações, continua ao trocar de tela, volta ao início com “Recomeçar” e é descartado ao sair. O arquivo não muda.
+
+`set-variable` muda `variable` (id) para `value`, uma expressão:
+
+```json
+{ "trigger": "click", "action": "set-variable", "variable": "v-aberto", "value": { "op": "not", "args": [{ "variable": "v-aberto" }] } }
+{ "trigger": "click", "action": "set-variable", "variable": "v-etapa", "value": { "op": "add", "args": [{ "variable": "v-etapa" }, { "value": 1 }] } }
+{ "trigger": "hover", "action": "set-variable", "variable": "v-dica", "value": { "value": "Exportar" } }
+```
+
+Uma expressão é `{ "value": … }` (texto, número, sim/não ou cor `#rrggbb[aa]`), `{ "variable": "id" }` (o valor atual) ou `{ "op": …, "args": [ … ] }`. Operações: `not` (inverte), `negate`, `truthy`, `text` (como texto), `add` (soma números; com texto, junta), `subtract`, `multiply`, `divide`, `equals`, `not-equals`, `less`, `less-equal`, `greater`, `greater-equal`, `and`, `or`. O resultado entra no tipo da variável (um número numa variável de texto vira texto). Com `hover` e `press`, a variável volta ao valor anterior quando o mouse sai ou o botão é solto.
+
+`conditional` testa `condition` na hora e faz as ações de `then` (se valer) ou de `else` (senão). Cada ação é uma interação sem `trigger` e sem `delay`, e pode ser outra condição (“senão, se…”):
+
+```json
+{
+  "trigger": "click", "action": "conditional",
+  "condition": { "op": "and", "args": [
+    { "op": "equals", "args": [{ "variable": "v-aberto" }, { "value": false }] },
+    { "op": "less", "args": [{ "variable": "v-etapa" }, { "value": 3 }] }
+  ] },
+  "then": [{ "action": "set-variable", "variable": "v-aberto", "value": { "value": true } }],
+  "else": [{ "action": "navigate", "target": "id-do-frame" }]
+}
+```
+
+### Máscaras (`mask`)
+
+Um nó com `mask` não aparece: ele recorta as camadas acima dele no mesmo pai (até a próxima máscara). `alpha` recorta pela transparência do desenho, `outline` só pela forma e `luminance` pelo claro e escuro (branco mostra, preto esconde). Máscara oculta (`visible: false`) não recorta.
 
 ## Comentários
 
@@ -110,6 +151,19 @@ Uma sobreposição pode ter `overlay`:
 ```
 
 Com `nodeId`, `x`/`y` são relativos ao canto da camada (o comentário acompanha a tela quando ela muda de lugar).
+
+## Pendências
+
+O que ficou para resolver depois (criadas pela importação; somem quando resolvidas ou dispensadas):
+
+```json
+[
+  { "id": "a1", "kind": "font", "title": "Fonte “Roboto” não está instalada", "family": "Roboto", "source": "PlanMat", "createdAt": 1760000000000 },
+  { "id": "a2", "kind": "import", "title": "Sobreposições em posição manual abrem centralizadas", "nodes": ["9464:15799"], "count": 49, "source": "PlanMat", "createdAt": 1760000000000 }
+]
+```
+
+`font`: dá para trocar a fonte por outra em todo o arquivo. `import`: `nodes` são as camadas envolvidas (para localizar) e `count`, quantas vezes aconteceu.
 
 ## Histórico de versões
 
@@ -139,9 +193,26 @@ O nó aponta para o estilo em `styles` (`fill`, `stroke`, `text`, `effect`) e ta
 
 Um valor pode ser um alias: `{ "alias": "id-de-outra-variável" }`.
 
+### Propriedades ligadas (`bindings`)
+
+Um nó liga propriedades a variáveis por id: `{ "visible": "v-aberto", "text": "v-titulo", "width": "v-progresso" }`. Na apresentação do protótipo elas acompanham o estado das variáveis (no canvas fica o valor gravado no nó). Chaves: `visible` (verdadeiro mostra), `text` (só em textos; o número vira texto), `width`, `height`, `opacity` (0 a 1), `rotation`, `cornerRadius` e `variant:<Eixo>` (instâncias: o eixo de variante passa a valer o valor da variável como texto — `true` escolhe a variante `True`, sem diferença de maiúsculas). Um auto layout em volta de quem mudou se refaz. Dentro de um componente, as ligações dos nós internos valem em todas as instâncias; uma instância também pode ligar só para ela em `overrides.<id>.bindings` (id vazio desfaz a ligação do componente). As cores ligadas ficam na própria pintura (`variable`).
+
 ## Bibliotecas
 
 Cada item de `libraries` guarda `id` (o `id` do arquivo de origem), `name`, `path`, `hash` (do conteúdo publicado), `components`, `variables` e os `assets` usados. Assim o arquivo abre completo mesmo sem acesso ao arquivo da biblioteca.
+
+### Bibliotecas importadas do Figma
+
+Um `.fig` guarda dentro dele uma cópia dos componentes e variáveis das bibliotecas que usa. Ao importar, cada biblioteca vira um arquivo `.zal` comum em `Documentos/Bibliotecas do Zaliel/Figma`, e o documento importado fica ligado a ele (com a cópia em `libraries`, como qualquer biblioteca).
+
+- O `id` do arquivo é `figma-` + o começo da chave da biblioteca no Figma, e os ids dos componentes e das camadas de dentro são os do arquivo de origem (`aaaa1111~7:1`). Por isso a mesma biblioteca usada em arquivos diferentes cai sempre no mesmo arquivo `.zal`, que vai **ganhando os componentes que faltam** a cada importação.
+- Cada componente guarda `meta.figmaVersion` (versão publicada). Ao juntar, fica no arquivo a versão mais nova; a cópia dentro do documento importado mostra a versão que o `.fig` usava — se o arquivo da biblioteca for mais novo, o Zaliel avisa que há atualização.
+- O Figma não guarda o nome da biblioteca. Quando a biblioteca tem uma coleção de variáveis, o nome dela é usado; senão fica `Biblioteca do Figma xxxxxx` até aparecer o nome. Renomear a biblioteca à mão (o campo `name` do arquivo dela) não é desfeito por importações seguintes.
+- Componentes do próprio arquivo que foram excluídos no Figma, mas continuam em uso, vão para a página “Componentes excluídos (em uso)”.
+
+### Protótipo importado do Figma
+
+As várias ações de uma interação viram interações com o mesmo gatilho, na mesma ordem. “Mudar variável” vira `set-variable` (com as expressões do Figma: inverter, somar, comparar…), “Condicional” vira `conditional` (os blocos “senão, se” viram condições dentro do `else`) e “Ao arrastar” vira o gatilho `drag`. O empilhamento “primeiro por cima” do auto layout vira `layout.reverseZIndex`. As propriedades ligadas a variáveis no Figma (visibilidade, texto, largura, altura e propriedades de variante) viram `bindings`, inclusive nos overrides das instâncias. Ações sem destino (“Nenhum”) são ignoradas; o que não tem equivalente vira pendência.
 
 ## Edição por operações
 

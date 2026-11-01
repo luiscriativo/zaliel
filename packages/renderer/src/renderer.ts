@@ -22,6 +22,7 @@ import {
   strokeSides,
   strokeWeight,
   sideStrokeGeometry,
+  paintOrder,
   type StrokeSides,
 } from '@zaliel/core';
 import type { FontRegistry } from './fonts';
@@ -48,6 +49,14 @@ export interface FrameOptions {
   background?: string;
 }
 
+/** Quanto o desenho de um nó passa da caixa dele (contornos, sombras e desfoques). */
+function effectPad(n: SceneNode): number {
+  let pad = 0;
+  for (const s of n.strokes ?? []) pad = Math.max(pad, strokeWeight(s));
+  for (const e of n.effects ?? []) pad = Math.max(pad, 'blur' in e ? e.blur * 1.5 + Math.abs(e.x) + Math.abs(e.y) + (e.spread ?? 0) : e.radius * 1.5);
+  return pad;
+}
+
 const BLEND: Record<BlendMode, keyof CanvasKit['BlendMode']> = {
   normal: 'SrcOver',
   multiply: 'Multiply',
@@ -66,6 +75,9 @@ const BLEND: Record<BlendMode, keyof CanvasKit['BlendMode']> = {
   color: 'Color',
   luminosity: 'Luminosity',
 };
+
+const EMOJI = /\p{Extended_Pictographic}/u;
+const EMOJI_FAMILIES = ['Segoe UI Emoji', 'Apple Color Emoji', 'Noto Color Emoji'];
 
 /** Desenhar texto: a mesma função mede (para o layout) e pinta. */
 export class TextEngine {
@@ -88,18 +100,23 @@ export class TextEngine {
     return t;
   }
 
+  /** Fonte de emoji do sistema (a Inter não tem emoji). */
+  private emojiFamily(): string | undefined {
+    return EMOJI_FAMILIES.find((f) => this.fonts.has(f));
+  }
+
   /** Família que existe (as desconhecidas caem na Inter). */
   family(f: string): string {
     return this.fonts.has(f) ? f : 'Inter';
   }
 
   /** Estilo do CanvasKit para um estilo de texto. A altura de linha é sempre a do texto inteiro. */
-  private skTextStyle(s: TextStyle, lineHeight: number | undefined) {
+  private skTextStyle(s: TextStyle, lineHeight: number | undefined, emoji?: string) {
     const ck = this.ck;
     const decoration = s.decoration === 'underline' ? ck.UnderlineDecoration : s.decoration === 'strikethrough' ? ck.LineThroughDecoration : ck.NoDecoration;
     return {
       color: ck.BLACK,
-      fontFamilies: [this.family(s.family), 'Inter'],
+      fontFamilies: [this.family(s.family), 'Inter', ...(emoji ? [emoji] : [])],
       fontSize: s.size,
       fontStyle: { weight: this.weightEnum(s.weight), slant: s.italic ? ck.FontSlant.Italic : ck.FontSlant.Upright },
       letterSpacing: s.letterSpacing ?? 0,
@@ -120,6 +137,12 @@ export class TextEngine {
       this.fonts.ensure(family, s.weight, !!s.italic);
       ready &&= this.fonts.isReady(family, s.weight, !!s.italic);
     }
+    // emoji: entra a fonte de emoji do sistema como reserva
+    const emoji = n.text && EMOJI.test(n.text) ? this.emojiFamily() : undefined;
+    if (emoji) {
+      this.fonts.ensure(emoji, 400, false);
+      ready &&= this.fonts.isReady(emoji, 400, false);
+    }
     const key = JSON.stringify([n.text, st, segs ? n.runs : null, width, ready, paint ? [paintKey ?? n.fills, n.width, n.height] : null]);
     const hit = this.cache.get(key);
     if (hit) {
@@ -128,9 +151,9 @@ export class TextEngine {
       return hit;
     }
     const lh = typeof st.lineHeight === 'number' ? st.lineHeight : undefined;
-    const textStyle = this.skTextStyle(st, lh);
+    const textStyle = this.skTextStyle(st, lh, emoji);
     const align = { left: ck.TextAlign.Left, center: ck.TextAlign.Center, right: ck.TextAlign.Right, justify: ck.TextAlign.Justify }[st.align ?? 'left'];
-    const pStyle = new ck.ParagraphStyle({ textStyle, textAlign: align });
+    const pStyle = new ck.ParagraphStyle({ textStyle, textAlign: align, ...(st.maxLines && st.maxLines > 0 ? { maxLines: st.maxLines, ellipsis: '…' } : {}) });
     const builder = ck.ParagraphBuilder.MakeFromFontProvider(pStyle, this.fonts.provider);
     const bg = paint ? new ck.Paint() : null;
     bg?.setColor(ck.TRANSPARENT);
@@ -143,7 +166,7 @@ export class TextEngine {
       const sameLength = text.length === n.text.length;
       const own: SkPaint[] = [];
       for (const g of segs) {
-        const ts = new ck.TextStyle(this.skTextStyle(g.style, lh));
+        const ts = new ck.TextStyle(this.skTextStyle(g.style, lh, emoji));
         if (paint) {
           let fg = paint;
           if (g.color) {
@@ -303,7 +326,7 @@ export class Renderer {
   // até algo dentro dela mudar (veja `invalidate`).
 
   private dpr = 1;
-  private shots = new Map<string, { image: SkImage; scale: number; w: number; h: number }>();
+  private shots = new Map<string, { image: SkImage; scale: number; w: number; h: number; pad: number }>();
 
   /** Algo mudou dentro destas camadas do topo (ou em todas, sem ids). */
   invalidate(ids?: Iterable<string>): void {
@@ -343,19 +366,25 @@ export class Renderer {
   /** Desenha uma camada do topo pela imagem guardada, quando ela aparece pequena. Devolve false para o desenho normal. */
   private drawCached(canvas: Canvas, raw: SceneNode): boolean {
     const px = Math.max(raw.width, raw.height) * this.lod;
-    if (this.lod >= 0.5 || px > 420 || px < 2 || raw.rotation || raw.visible === false || raw.effects?.length || this.hidden?.size) return false;
-    if (!('children' in raw) || raw.type === 'group') return false;
+    if (this.lod >= 0.5 || px > 420 || px < 2 || raw.rotation || raw.visible === false || this.hidden?.size) return false;
+    // instâncias entram pelo conteúdo resolvido (uma tela inteira costuma ser uma instância)
+    const node = raw.type === 'instance' ? this.resolve(raw) : raw;
+    if (!('children' in node) || node.type === 'group') return false;
+    // desfoque do fundo depende do que está atrás: não dá para guardar como imagem
+    if (node.effects?.some((e) => e.type === 'background-blur' && e.visible !== false)) return false;
     if (this.invisible(raw, nodeMatrix(raw))) return true;
+    // sombras e desfoques passam da caixa: a imagem ganha margem para eles
+    const pad = Math.ceil(effectPad(node));
     // escala em degraus (potências de 2) para reaproveitar a mesma imagem em vários zooms
     const scale = Math.pow(2, Math.ceil(Math.log2(this.lod * this.dpr)));
     let shot = this.shots.get(raw.id);
-    if (shot && (shot.scale !== scale || shot.w !== raw.width || shot.h !== raw.height)) {
+    if (shot && (shot.scale !== scale || shot.w !== raw.width || shot.h !== raw.height || shot.pad !== pad)) {
       shot.image.delete();
       this.shots.delete(raw.id);
       shot = undefined;
     }
     if (!shot) {
-      const w = Math.max(1, Math.ceil(raw.width * scale)), h = Math.max(1, Math.ceil(raw.height * scale));
+      const w = Math.max(1, Math.ceil((raw.width + pad * 2) * scale)), h = Math.max(1, Math.ceil((raw.height + pad * 2) * scale));
       const off = this.offscreen(w, h);
       if (!off) return false;
       const surface = off.surface;
@@ -367,16 +396,17 @@ export class Renderer {
       this.lod = scale / this.dpr;
       this.mat = IDENTITY;
       c.scale(scale, scale);
-      this.drawNode(c, { ...raw, x: 0, y: 0 } as SceneNode);
+      c.translate(pad, pad);
+      this.drawNode(c, { ...node, x: 0, y: 0 } as SceneNode);
       Object.assign(this, saved);
       c.restore();
       const image = surface.makeImageSnapshot();
       off.release();
-      shot = { image, scale, w: raw.width, h: raw.height };
+      shot = { image, scale, w: raw.width, h: raw.height, pad };
       this.shots.set(raw.id, shot);
     }
     const paint = this.t(new this.ck.Paint());
-    canvas.drawImageRectOptions(shot.image, this.ck.XYWHRect(0, 0, shot.image.width(), shot.image.height()), this.ck.XYWHRect(raw.x, raw.y, shot.image.width() / scale, shot.image.height() / scale), this.ck.FilterMode.Linear, this.ck.MipmapMode.None, paint);
+    canvas.drawImageRectOptions(shot.image, this.ck.XYWHRect(0, 0, shot.image.width(), shot.image.height()), this.ck.XYWHRect(raw.x - pad, raw.y - pad, shot.image.width() / scale, shot.image.height() / scale), this.ck.FilterMode.Linear, this.ck.MipmapMode.None, paint);
     return true;
   }
 
@@ -459,6 +489,12 @@ export class Renderer {
       } else if (p.scaleMode === 'tile') {
         sx = sy = 1;
         tile = ck.TileMode.Repeat;
+      } else if (p.crop && p.crop.width > 0 && p.crop.height > 0) {
+        // recorte: só a parte escolhida da imagem preenche a caixa
+        sx = w / (iw * p.crop.width);
+        sy = h / (ih * p.crop.height);
+        tx = -p.crop.x * iw * sx;
+        ty = -p.crop.y * ih * sy;
       }
       return this.t(img.makeShaderOptions(tile, tile, ck.FilterMode.Linear, ck.MipmapMode.Linear, [sx, 0, tx, 0, sy, ty, 0, 0, 1]));
     }
@@ -494,9 +530,7 @@ export class Renderer {
     if (tiny && !(n.effects?.length || n.strokes?.length)) return true;
     // container sem recorte pode ter filhos fora da caixa: só some se for grupo (a caixa envolve os filhos)
     if ('children' in n && n.children.length && n.type !== 'group' && n.type !== 'boolean' && !n.clip) return false;
-    let pad = 2 / this.lod;
-    for (const s of n.strokes ?? []) pad = Math.max(pad, strokeWeight(s));
-    for (const e of n.effects ?? []) pad = Math.max(pad, 'blur' in e ? e.blur * 1.5 + Math.abs(e.x) + Math.abs(e.y) + (e.spread ?? 0) : e.radius * 1.5);
+    const pad = Math.max(2 / this.lod, effectPad(n));
     const c = this.cull;
     return b.x + b.width + pad < c.x0 || b.y + b.height + pad < c.y0 || b.x - pad > c.x1 || b.y - pad > c.y1;
   }
@@ -607,11 +641,48 @@ export class Renderer {
         canvas.save();
         canvas.clipPath(path!, ck.ClipOp.Intersect, true);
       }
-      for (const c of n.children) this.drawNode(canvas, c);
+      this.drawChildren(canvas, paintOrder(n));
       if (clip) canvas.restore();
     }
 
     for (const s of n.strokes ?? []) this.drawStroke(canvas, n, path, s);
+  }
+
+  /** Filhos em ordem; uma máscara recorta as camadas acima dela (até a próxima máscara). */
+  private drawChildren(canvas: Canvas, list: SceneNode[]): void {
+    for (let i = 0; i < list.length; i++) {
+      const m = list[i];
+      // máscara oculta não recorta nada (como no Figma)
+      if (!m.mask || m.visible === false || this.hidden?.has(m.id)) {
+        this.drawNode(canvas, m);
+        continue;
+      }
+      let j = i + 1;
+      while (j < list.length && !list[j].mask) j++;
+      this.drawMasked(canvas, m, list.slice(i + 1, j));
+      i = j - 1;
+    }
+  }
+
+  /** Desenha as camadas e mantém só o que a máscara deixa ver (DstIn: a máscara vira o alfa). */
+  private drawMasked(canvas: Canvas, mask: SceneNode, masked: SceneNode[]): void {
+    if (!masked.length) return;
+    const ck = this.ck;
+    // fora da tela: nada a desenhar
+    if (this.invisible(mask, multiply(this.mat, nodeMatrix(mask)))) return;
+    canvas.saveLayer();
+    for (const c of masked) this.drawNode(canvas, c);
+    const p = this.t(new ck.Paint());
+    p.setBlendMode(ck.BlendMode.DstIn);
+    if (mask.mask === 'luminance') p.setColorFilter(this.t(ck.ColorFilter.MakeLuma()));
+    canvas.saveLayer(p);
+    const shape: SceneNode = mask.mask === 'outline'
+      // só a forma: preenchimento opaco, sem contorno, efeitos nem conteúdo
+      ? ({ ...mask, mask: undefined, opacity: 1, fills: [{ type: 'solid', color: '#000000' }], strokes: undefined, effects: undefined, ...('children' in mask ? { children: [] } : {}) } as SceneNode)
+      : ({ ...mask, mask: undefined } as SceneNode);
+    this.drawNode(canvas, shape);
+    canvas.restore();
+    canvas.restore();
   }
 
   private drawStroke(canvas: Canvas, n: SceneNode, path: SkPath | null, s: Stroke): void {

@@ -262,6 +262,15 @@ export function walk(nodes: SceneNode[], fn: (n: SceneNode, parent: SceneNode | 
   }
 }
 
+/**
+ * Filhos na ordem em que são desenhados (o último fica por cima). Com `layout.reverseZIndex`,
+ * a ordem se inverte: a primeira camada da lista fica por cima. A lista e o auto layout não mudam.
+ */
+export function paintOrder(n: SceneNode): SceneNode[] {
+  if (!('children' in n)) return [];
+  return n.layout?.reverseZIndex ? [...n.children].reverse() : n.children;
+}
+
 /** Copia uma árvore trocando todos os ids (para duplicar/colar). Devolve o mapa antigo→novo. */
 export function reidentify<T extends SceneNode>(node: T, map = new Map<string, string>()): T {
   const copy = JSON.parse(JSON.stringify(node)) as T;

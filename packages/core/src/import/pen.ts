@@ -719,5 +719,5 @@ export function penToDocument(input: PenInput, name: string): ImportResult {
   doc.variables = [...collections.values()].filter((c) => c.variables.length);
   doc.assets = assets;
   counts.total = pages.reduce((s, p) => s + countNodes(p.children), 0);
-  return { doc, report: { warnings: warn.list(), fonts: [...fonts], counts } };
+  return { doc, report: { warnings: warn.list(), details: warn.details(), fonts: [...fonts], counts } };
 }

@@ -1,13 +1,15 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type MutableRefObject } from 'react';
 import {
   ChevronRight, ChevronDown, Eye, EyeOff, Lock, LockOpen, Plus, Frame, Square, Circle, Minus, Triangle, Star, Type, Spline, Component, Diamond, Group, Image as ImageIcon, Rows3, Columns3,
-  Library, RefreshCw, Trash2, Search, FolderOpen, Layers2, SquaresUnite, SquaresSubtract, SquaresIntersect, SquaresExclude, SquareDashed,
+  Library, ListTodo, RefreshCw, SquareSquare, Trash2, Search, FolderOpen, Layers2, SquaresUnite, SquaresSubtract, SquaresIntersect, SquaresExclude, SquareDashed,
 } from 'lucide-react';
 import type { ContainerNode, SceneNode } from '@zaliel/core';
+import type { Editor } from '../editor';
 import { useEditor } from './hooks';
 import { Menu, type MenuEntry } from './Menu';
 import { IconBtn } from './controls';
 import { CommentsPanel } from './Comments';
+import { IssuesPanel } from './Issues';
 
 export function LeftPanel() {
   const ed = useEditor('ui', 'doc');
@@ -17,6 +19,7 @@ export function LeftPanel() {
     ed.emit('ui');
   };
   const open = ed.comments.filter((c) => !c.resolved).length;
+  const issues = ed.issues.length;
   return (
     <aside className="panel left">
       <div className="tabs">
@@ -24,6 +27,11 @@ export function LeftPanel() {
         <button className={tab === 'assets' ? 'on' : ''} onClick={() => setTab('assets')}>Recursos</button>
         <button className={tab === 'comments' ? 'on' : ''} onClick={() => setTab('comments')}>Comentários{open ? <span className="count">{open}</span> : null}</button>
       </div>
+      {issues > 0 && tab !== 'issues' && (
+        <button className="issues-banner" onClick={() => setTab('issues')} title="O que ficou para resolver depois (fontes que faltam, o que a importação não trouxe igual)">
+          <ListTodo size={13} /> {issues} pendência{issues === 1 ? '' : 's'} para resolver
+        </button>
+      )}
       {tab === 'layers' ? (
         <>
           <Pages />
@@ -31,6 +39,8 @@ export function LeftPanel() {
         </>
       ) : tab === 'assets' ? (
         <Assets />
+      ) : tab === 'issues' ? (
+        <IssuesPanel />
       ) : (
         <CommentsPanel />
       )}
@@ -101,6 +111,7 @@ function Pages() {
 
 export function kindIcon(n: SceneNode, size = 13) {
   const p = { size, strokeWidth: 1.6 };
+  if (n.mask) return <SquareSquare {...p} />;
   switch (n.type) {
     case 'frame':
       // slot do componente e o conteúdo dele numa instância
@@ -135,13 +146,23 @@ export function kindIcon(n: SceneNode, size = 13) {
 
 type Drop = { id: string; where: 'before' | 'after' | 'inside' } | null;
 
+/** Rola só a lista até a linha, e só se ela estiver fora da vista (scrollIntoView recalcula a janela toda). */
+function revealRow(list: HTMLElement | null, id: string | undefined): void {
+  const row = list && id ? list.querySelector<HTMLElement>(`[data-id="${CSS.escape(id)}"]`) : null;
+  if (!list || !row) return;
+  const top = row.offsetTop - list.offsetTop, bottom = top + row.offsetHeight;
+  if (top < list.scrollTop) list.scrollTop = top;
+  else if (bottom > list.scrollTop + list.clientHeight) list.scrollTop = bottom - list.clientHeight;
+}
+
 /** Filhos mostrados na lista: os de containers e o conteúdo dos slots de uma instância. */
 function layerKids(n: SceneNode): SceneNode[] {
   return n.type === 'instance' ? n.slots ?? [] : 'children' in n ? n.children : [];
 }
 
 function Layers() {
-  const ed = useEditor('doc', 'selection', 'view');
+  // sem 'view': zoom, arraste e hover não redesenham a lista (o destaque do hover vai direto no elemento)
+  const ed = useEditor('doc', 'selection');
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
   const [renaming, setRenaming] = useState<string | null>(null);
   const [drop, setDrop] = useState<Drop>(null);
@@ -175,7 +196,7 @@ function Layers() {
       changed = true;
     }
     if (changed) setExpanded(need);
-    requestAnimationFrame(() => listRef.current?.querySelector(`[data-id="${CSS.escape(ed.selection[0])}"]`)?.scrollIntoView({ block: 'nearest' }));
+    requestAnimationFrame(() => revealRow(listRef.current, ed.selection[0]));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selKey]);
 
@@ -194,6 +215,24 @@ function Layers() {
     return out;
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [ed.version('doc'), expanded, ed.pageId]);
+
+  // destaque da camada sob o mouse no canvas: troca a classe direto no elemento
+  const hovered = useRef<string | null>(null);
+  const paintHover = () => {
+    const list = listRef.current;
+    if (!list) return;
+    const id = ed.hover;
+    if (hovered.current && hovered.current !== id) list.querySelector(`[data-id="${CSS.escape(hovered.current)}"]`)?.classList.remove('hover-canvas');
+    if (id) list.querySelector(`[data-id="${CSS.escape(id)}"]`)?.classList.add('hover-canvas');
+    hovered.current = id;
+  };
+  useEffect(() => ed.on('view', () => {
+    if (ed.hover !== hovered.current) paintHover();
+  }));
+  useLayoutEffect(() => {
+    hovered.current = null;
+    paintHover();
+  });
 
   const selected = new Set(ed.selection);
   const toggleExpand = (id: string) => {
@@ -256,6 +295,11 @@ function Layers() {
     }
   };
 
+  // ações das linhas: sempre as atuais, sem mudar a identidade (as linhas não se redesenham à toa)
+  const handlers = useRef<RowHandlers>(null!);
+  handlers.current = { ed, click, onDragOver, onDrop, toggleExpand, setRenaming, setDrop, setMenu, dragIds };
+  const rev = ed.version('doc');
+
   if (!ed.page.children.length) {
     return (
       <div className="scroll">
@@ -273,102 +317,131 @@ function Layers() {
     <div className="scroll layers" ref={listRef} onDragLeave={(e) => !e.currentTarget.contains(e.relatedTarget as Node) && setDrop(null)}>
       {rows.map(({ n, depth }) => {
         const isSel = selected.has(n.id);
-        const inSel = !isSel && ed.model.index.ancestors(n.id).some((a) => selected.has(a.id));
-        const hasKids = layerKids(n).length > 0;
-        const holder = n.type === 'frame' && !!n.slotOf;
-        const open = expanded.has(n.id);
-        const comp = n.type === 'component' || n.type === 'instance' || n.type === 'component-set';
-        const dropCls = drop?.id === n.id ? `drop-${drop.where}` : '';
         return (
-          <div
+          <LayerRow
             key={n.id}
-            data-id={n.id}
-            className={`layer ${isSel ? 'sel' : ''} ${inSel ? 'sel-child' : ''} ${depth === 0 ? 'top' : ''} ${ed.hover === n.id ? 'hover-canvas' : ''} ${n.visible === false ? 'hidden-node' : ''} ${dropCls}`}
-            style={{ paddingLeft: 6 + depth * 14, ['--indent' as string]: `${8 + depth * 14}px` }}
-            draggable={renaming !== n.id && !holder}
-            onDragStart={(e) => {
-              dragIds.current = isSel ? ed.selection : [n.id];
-              e.dataTransfer.effectAllowed = 'move';
-              e.dataTransfer.setData('text/plain', n.name);
-            }}
-            onDragOver={(e) => onDragOver(e, n)}
-            onDrop={(e) => {
-              e.preventDefault();
-              onDrop();
-            }}
-            onDragEnd={() => {
-              dragIds.current = [];
-              setDrop(null);
-            }}
-            onClick={(e) => click(e, n.id)}
-            onDoubleClick={() => setRenaming(n.id)}
-            onPointerEnter={() => ed.setHover(n.id)}
-            onPointerLeave={() => ed.setHover(null)}
-            onContextMenu={(e) => {
-              e.preventDefault();
-              if (!isSel) ed.select([n.id]);
-              setMenu({ x: e.clientX, y: e.clientY });
-            }}
-          >
-            <span
-              className="twisty"
-              onClick={(e) => {
-                e.stopPropagation();
-                if (hasKids) toggleExpand(n.id);
-              }}
-            >
-              {hasKids ? open ? <ChevronDown size={12} /> : <ChevronRight size={12} /> : null}
-            </span>
-            <span className={`kind ${comp ? 'component' : ''}`}>{kindIcon(n)}</span>
-            <span className={`name ${comp ? 'component' : ''}`}>
-              {renaming === n.id ? (
-                <input
-                  autoFocus
-                  defaultValue={n.name}
-                  onFocus={(e) => e.target.select()}
-                  onClick={(e) => e.stopPropagation()}
-                  onBlur={(e) => {
-                    const v = e.target.value.trim();
-                    if (v && v !== n.name) ed.setProp([n.id], 'name', v);
-                    setRenaming(null);
-                  }}
-                  onKeyDown={(e) => {
-                    e.stopPropagation();
-                    if (e.key === 'Enter') (e.target as HTMLInputElement).blur();
-                    if (e.key === 'Escape') setRenaming(null);
-                  }}
-                />
-              ) : (
-                n.name
-              )}
-            </span>
-            <IconBtn
-              className={`tog ${n.locked ? 'pinned' : ''}`}
-              icon={n.locked ? <Lock size={12} /> : <LockOpen size={12} />}
-              tip={n.locked ? 'Desbloquear' : 'Bloquear'}
-              tipPos="left"
-              onClick={(e) => {
-                e.stopPropagation();
-                ed.toggle('locked', [n.id]);
-              }}
-            />
-            <IconBtn
-              className={`tog ${n.visible === false ? 'pinned' : ''}`}
-              icon={n.visible === false ? <EyeOff size={12} /> : <Eye size={12} />}
-              tip={n.visible === false ? 'Mostrar' : 'Ocultar'}
-              tipPos="left"
-              onClick={(e) => {
-                e.stopPropagation();
-                ed.toggle('visible', [n.id]);
-              }}
-            />
-          </div>
+            n={n}
+            rev={rev}
+            depth={depth}
+            isSel={isSel}
+            inSel={!isSel && ed.model.index.ancestors(n.id).some((a) => selected.has(a.id))}
+            open={expanded.has(n.id)}
+            renaming={renaming === n.id}
+            dropCls={drop?.id === n.id ? `drop-${drop.where}` : ''}
+            h={handlers}
+          />
         );
       })}
       {menu && <Menu x={menu.x} y={menu.y} onClose={() => setMenu(null)} items={LAYER_MENU} contextual />}
     </div>
   );
 }
+
+interface RowHandlers {
+  ed: Editor;
+  click: (e: React.MouseEvent, id: string) => void;
+  onDragOver: (e: React.DragEvent, n: SceneNode) => void;
+  onDrop: () => void;
+  toggleExpand: (id: string) => void;
+  setRenaming: (id: string | null) => void;
+  setDrop: (d: Drop) => void;
+  setMenu: (m: { x: number; y: number } | null) => void;
+  dragIds: MutableRefObject<string[]>;
+}
+
+/** Uma linha da lista de camadas. Só se redesenha quando algo dela muda (`rev`: o documento mudou). */
+const LayerRow = memo(function LayerRow({ n, depth, isSel, inSel, open, renaming, dropCls, h }: {
+  n: SceneNode; rev: number; depth: number; isSel: boolean; inSel: boolean; open: boolean; renaming: boolean; dropCls: string; h: MutableRefObject<RowHandlers>;
+}) {
+  const hasKids = layerKids(n).length > 0;
+  const holder = n.type === 'frame' && !!n.slotOf;
+  const comp = n.type === 'component' || n.type === 'instance' || n.type === 'component-set';
+  const ed = h.current.ed;
+  return (
+    <div
+      data-id={n.id}
+      className={`layer ${isSel ? 'sel' : ''} ${inSel ? 'sel-child' : ''} ${depth === 0 ? 'top' : ''} ${n.visible === false ? 'hidden-node' : ''} ${dropCls}`}
+      style={{ paddingLeft: 6 + depth * 14, ['--indent' as string]: `${8 + depth * 14}px` }}
+      draggable={!renaming && !holder}
+      onDragStart={(e) => {
+        h.current.dragIds.current = isSel ? ed.selection : [n.id];
+        e.dataTransfer.effectAllowed = 'move';
+        e.dataTransfer.setData('text/plain', n.name);
+      }}
+      onDragOver={(e) => h.current.onDragOver(e, n)}
+      onDrop={(e) => {
+        e.preventDefault();
+        h.current.onDrop();
+      }}
+      onDragEnd={() => {
+        h.current.dragIds.current = [];
+        h.current.setDrop(null);
+      }}
+      onClick={(e) => h.current.click(e, n.id)}
+      onDoubleClick={() => h.current.setRenaming(n.id)}
+      onPointerEnter={() => ed.setHover(n.id)}
+      onPointerLeave={() => ed.setHover(null)}
+      onContextMenu={(e) => {
+        e.preventDefault();
+        if (!isSel) ed.select([n.id]);
+        h.current.setMenu({ x: e.clientX, y: e.clientY });
+      }}
+    >
+      <span
+        className="twisty"
+        onClick={(e) => {
+          e.stopPropagation();
+          if (hasKids) h.current.toggleExpand(n.id);
+        }}
+      >
+        {hasKids ? open ? <ChevronDown size={12} /> : <ChevronRight size={12} /> : null}
+      </span>
+      <span className={`kind ${comp ? 'component' : ''}`}>{kindIcon(n)}</span>
+      <span className={`name ${comp ? 'component' : ''}`}>
+        {renaming ? (
+          <input
+            autoFocus
+            defaultValue={n.name}
+            onFocus={(e) => e.target.select()}
+            onClick={(e) => e.stopPropagation()}
+            onBlur={(e) => {
+              const v = e.target.value.trim();
+              if (v && v !== n.name) ed.setProp([n.id], 'name', v);
+              h.current.setRenaming(null);
+            }}
+            onKeyDown={(e) => {
+              e.stopPropagation();
+              if (e.key === 'Enter') (e.target as HTMLInputElement).blur();
+              if (e.key === 'Escape') h.current.setRenaming(null);
+            }}
+          />
+        ) : (
+          n.name
+        )}
+      </span>
+      <IconBtn
+        className={`tog ${n.locked ? 'pinned' : ''}`}
+        icon={n.locked ? <Lock size={12} /> : <LockOpen size={12} />}
+        tip={n.locked ? 'Desbloquear' : 'Bloquear'}
+        tipPos="left"
+        onClick={(e) => {
+          e.stopPropagation();
+          ed.toggle('locked', [n.id]);
+        }}
+      />
+      <IconBtn
+        className={`tog ${n.visible === false ? 'pinned' : ''}`}
+        icon={n.visible === false ? <EyeOff size={12} /> : <Eye size={12} />}
+        tip={n.visible === false ? 'Mostrar' : 'Ocultar'}
+        tipPos="left"
+        onClick={(e) => {
+          e.stopPropagation();
+          ed.toggle('visible', [n.id]);
+        }}
+      />
+    </div>
+  );
+});
 
 /** Menu do botão direito numa camada (os itens que não valem para a seleção somem). */
 export const LAYER_MENU: MenuEntry[] = [
@@ -378,7 +451,7 @@ export const LAYER_MENU: MenuEntry[] = [
   'obj.group', 'obj.ungroup', 'obj.frame', '-',
   'obj.autolayout', 'obj.removeAutolayout', '-',
   'obj.component', 'obj.variants', 'obj.addVariant', 'obj.slot', 'obj.detach', 'obj.main', '-',
-  'obj.union', 'obj.subtract', 'obj.intersect', 'obj.exclude', 'obj.flatten', 'obj.editPoints', 'obj.textOnPath', '-',
+  'obj.union', 'obj.subtract', 'obj.intersect', 'obj.exclude', 'obj.flatten', 'obj.editPoints', 'obj.mask', 'obj.textOnPath', '-',
   'obj.flipH', 'obj.flipV', '-',
   'obj.hide', 'obj.lock', '-',
   'view.selection', 'file.exportPng',

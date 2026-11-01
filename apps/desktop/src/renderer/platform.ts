@@ -22,6 +22,8 @@ export async function createPlatform(): Promise<Platform> {
     pickLibrary: z.pickLibrary,
     pickImages: z.pickImages,
     importDesign: z.importDesign,
+    cancelImport: z.cancelImport,
+    openLink: z.openLink,
     exportBatch: z.exportBatch,
     askUnsaved: z.askUnsaved,
     recent: z.recent,

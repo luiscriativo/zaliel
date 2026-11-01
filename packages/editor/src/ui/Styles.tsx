@@ -1,7 +1,7 @@
 // Estilos de cor, texto e efeito: escolher, criar, desvincular e gerenciar.
-import { useRef, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import { X, Unlink, Plus, Trash2, RefreshCw, Grid2x2 } from 'lucide-react';
-import { allStyles, findStyle, slotType, styleUsage, type SceneNode, type Style, type StyleSlot } from '@zaliel/core';
+import { allStyles, findStyle, slotType, styleUsageCounts, type SceneNode, type Style, type StyleSlot } from '@zaliel/core';
 import { useDismiss, useEditor } from './hooks';
 import { IconBtn, Section } from './controls';
 import { PaintPicker, paintCss } from './ColorPicker';
@@ -122,6 +122,9 @@ export function LocalStyles() {
   const [picker, setPicker] = useState<{ id: string; i: number; rect: DOMRect } | null>(null);
   const groups: [Style['type'], string][] = [['color', 'Cores'], ['text', 'Texto'], ['effect', 'Efeitos']];
   const lib = ed.doc.libraries.reduce((n, l) => n + (l.styles?.length ?? 0), 0);
+  // contagem de uso: uma passada pelo documento, refeita só quando ele muda
+  const rev = ed.version('doc');
+  const usage = useMemo(() => styleUsageCounts(ed.doc), [ed, rev]); // eslint-disable-line react-hooks/exhaustive-deps
   return (
     <Section title="Estilos">
       {!styles.length && (
@@ -137,7 +140,7 @@ export function LocalStyles() {
           <div key={type} style={{ marginBottom: 8 }}>
             <div className="label" style={{ marginBottom: 4 }}>{title}</div>
             {list.map((s) => {
-              const used = styleUsage(ed.doc, s.id);
+              const used = usage.get(s.id) ?? 0;
               return (
                 <div key={s.id} className="style-row">
                   <button

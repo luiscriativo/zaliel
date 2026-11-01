@@ -1,9 +1,31 @@
-// Aba Protótipo: ligações ao clicar, transições, tela inicial e o botão de apresentar.
-import { Play, Flag, Link2, Layers } from 'lucide-react';
-import { prototypeLinks, screens, startScreen, screenOf, TRANSITIONS, OVERLAY_POSITIONS, OVERLAY_BACKGROUND, type Interaction } from '@zaliel/core';
+// Aba Protótipo: interações (clique, hover, arrastar, tempo…), transições, variáveis e condições,
+// tela inicial e o botão de apresentar.
+import { Play, Flag, Plus, Trash2 } from 'lucide-react';
+import { prototypeLinks, screens, startScreen, screenOf, TRIGGER_OPTIONS, type ContainerNode, type Interaction, type InteractionStep, type SceneNode } from '@zaliel/core';
 import { useEditor } from './hooks';
-import { NumberField, Section, Select, Check, common, MIXED } from './controls';
+import { IconBtn, NumberField, Section, Select } from './controls';
 import { keyLabel } from './commands';
+import { StepFields, type StepContext } from './PrototypeActions';
+import type { Editor } from '../editor';
+
+const row = { marginTop: 8 };
+const lab = { width: 80, flex: 'none' as const };
+
+/** Variantes que a camada pode virar: as do conjunto do componente em que ela está (ou que ela mostra). */
+function variantsFor(ed: Editor, n: SceneNode): ContainerNode[] {
+  const chain = [n, ...ed.model.index.ancestors(n.id)];
+  for (const c of chain) {
+    if (c.type === 'instance') {
+      const set = ed.finder.setOf?.(c.componentId, c.library);
+      if (set) return set.children as ContainerNode[];
+    }
+    if (c.type === 'component') {
+      const set = ed.setFor(c.id);
+      if (set) return set.children as ContainerNode[];
+    }
+  }
+  return [];
+}
 
 export function PrototypePanel() {
   const ed = useEditor('selection', 'doc');
@@ -13,17 +35,31 @@ export function PrototypePanel() {
   const start = startScreen(page);
   const links = prototypeLinks(page);
   const ids = nodes.map((n) => n.id);
-  const inter = common(nodes.map((n) => n.interactions?.[0] ?? null));
-  const it = inter === MIXED ? null : (inter as Interaction | null | undefined) ?? null;
   const own = nodes.length === 1 ? screenOf(page, nodes[0].id, (id) => ed.model.index.parentId(id)) : undefined;
-  const set = (patch: Partial<Interaction> | null) => {
-    if (!patch) return ed.setInteraction(ids, undefined);
-    const base: Interaction = it ?? { trigger: 'click', action: 'navigate', transition: 'instant', duration: 300 };
-    ed.setInteraction(ids, { ...base, ...patch });
+  // várias camadas: só dá para editar juntas se tiverem as mesmas interações
+  const lists = nodes.map((n) => JSON.stringify(n.interactions ?? []));
+  const same = lists.every((l) => l === lists[0]);
+  const items: Interaction[] = same ? nodes[0]?.interactions ?? [] : [];
+  const save = (next: Interaction[], merge?: string) => ed.setInteractions(ids, next, merge);
+  const patch = (i: number, p: Partial<Interaction>, merge?: string) => save(items.map((it, k) => (k === i ? { ...it, ...p } : it)), merge);
+  const frames = list.filter((s) => s.id !== own?.id).map((s) => ({ value: s.id, label: s.name }));
+  const variants = nodes.length === 1 ? variantsFor(ed, nodes[0]) : [];
+
+  const add = () => {
+    const used = new Set(items.map((i) => i.trigger));
+    const trigger = (['click', 'hover', 'after-delay', 'press', 'mouse-enter', 'mouse-leave'] as const).find((t) => !used.has(t)) ?? 'click';
+    save([...items, { trigger, action: 'navigate', target: frames[0]?.value, transition: 'instant', duration: 300, ...(trigger === 'after-delay' ? { delay: 800 } : {}) }]);
   };
-  const action = it ? it.action : 'none';
-  const ov = it?.overlay ?? {};
-  const bg = ov.background === undefined ? OVERLAY_BACKGROUND : ov.background;
+
+  const c: StepContext = { ed, frames, screens: list, variants, ownId: nodes[0]?.id };
+  /** Troca a ação de uma interação mantendo o gatilho (e a espera). */
+  const setStep = (i: number, step: InteractionStep, merge?: string) => {
+    const it = items[i];
+    const { trigger: _t, delay: _d, ...rest } = step as Interaction;
+    save(items.map((x, k) => (k === i ? ({ trigger: it.trigger, ...(it.delay !== undefined ? { delay: it.delay } : {}), ...rest } as Interaction) : x)), merge);
+  };
+  // mesmo gatilho em mais de uma interação: acontecem em ordem
+  const repeated = new Set(items.map((x) => x.trigger)).size < items.length;
 
   return (
     <>
@@ -31,8 +67,8 @@ export function PrototypePanel() {
         <button className="btn primary block" onClick={() => ed.present()} disabled={!list.length}>
           <Play size={13} /> Apresentar{own ? ` a partir de “${own.name}”` : ''}
         </button>
-        <div className="row" style={{ marginTop: 8 }}>
-          <span className="label" style={{ width: 80, flex: 'none' }}><Flag size={11} style={{ verticalAlign: -1 }} /> Início</span>
+        <div className="row" style={row}>
+          <span className="label" style={lab}><Flag size={11} style={{ verticalAlign: -1 }} /> Início</span>
           <Select className="grow" value={start?.id ?? ''} options={list.map((s) => ({ value: s.id, label: s.name }))} onChange={(v) => ed.setFlowStart(v)} />
         </div>
         <div className="label" style={{ marginTop: 6 }}>{links.length ? `${links.length} ${links.length === 1 ? 'ligação' : 'ligações'} nesta página.` : 'Nenhuma ligação ainda.'} Atalho: {keyLabel('Mod+Alt+Enter')}.</div>
@@ -41,78 +77,32 @@ export function PrototypePanel() {
       {nodes.length === 0 ? (
         <div className="empty-state" style={{ paddingTop: 24 }}>
           <div className="title">Ligue as telas</div>
-          Selecione um botão (ou qualquer camada) e escolha para qual frame ele leva ao ser clicado.
+          Selecione um botão (ou qualquer camada) e escolha o que acontece ao clicar, passar o mouse ou depois de um tempo.
         </div>
+      ) : !same ? (
+        <Section title="Interações">
+          <div className="muted" style={{ lineHeight: 1.5 }}>As camadas selecionadas têm interações diferentes.</div>
+          <button className="btn small" style={row} onClick={() => save([])}>Limpar todas</button>
+        </Section>
       ) : (
-        <Section title="Ao clicar">
-          {inter === MIXED && <div className="muted" style={{ marginBottom: 6 }}>Vários valores</div>}
-          <Select
-            className="block"
-            value={inter === MIXED ? MIXED : action}
-            options={[
-              { value: 'none', label: 'Nenhuma ação' },
-              { value: 'navigate', label: 'Navegar para…' },
-              { value: 'overlay', label: 'Abrir sobreposição…' },
-              { value: 'close', label: 'Fechar sobreposição' },
-              { value: 'back', label: 'Voltar' },
-            ]}
-            onChange={(v) => {
-              if (v === 'none') set(null);
-              else if (v === 'back' || v === 'close') set({ action: v, target: undefined, overlay: undefined });
-              else if (v === 'overlay') set({ action: 'overlay', target: it?.target ?? list.find((s) => s.id !== own?.id)?.id, transition: it?.transition ?? 'dissolve', duration: it?.duration ?? 200, overlay: { position: 'center', closeOutside: true } });
-              else set({ action: 'navigate', target: it?.target ?? list.find((s) => s.id !== own?.id)?.id, overlay: undefined });
-            }}
-          />
-          {it?.action === 'overlay' && (
-            <>
-              <div className="row" style={{ marginTop: 8 }}>
-                <span className="label" style={{ width: 80, flex: 'none' }}><Layers size={11} style={{ verticalAlign: -1 }} /> Frame</span>
-                <Select className="grow" value={it.target ?? ''} options={list.filter((s) => s.id !== own?.id).map((s) => ({ value: s.id, label: s.name }))} onChange={(v) => set({ target: v })} />
+        <Section title="Interações" actions={<IconBtn icon={<Plus size={14} />} tip="Adicionar interação" onClick={add} />}>
+          {!items.length && <div className="muted" style={{ lineHeight: 1.5 }}>Nenhuma interação. Use + para adicionar (clique, hover, tempo…).</div>}
+          {repeated && <div className="label" style={{ marginBottom: 8 }}>Interações com o mesmo gatilho acontecem em ordem, de cima para baixo.</div>}
+          {items.map((it, i) => (
+            <div key={i} className="proto-item">
+              <div className="row">
+                <Select className="grow" value={it.trigger} options={TRIGGER_OPTIONS} onChange={(v) => patch(i, { trigger: v, ...(v === 'after-delay' ? { delay: it.delay ?? 800 } : { delay: undefined }) })} />
+                <IconBtn icon={<Trash2 size={13} />} tip="Remover interação" onClick={() => save(items.filter((_, k) => k !== i))} />
               </div>
-              <div className="row" style={{ marginTop: 8 }}>
-                <span className="label" style={{ width: 80, flex: 'none' }}>Posição</span>
-                <Select className="grow" value={ov.position ?? 'center'} options={OVERLAY_POSITIONS} onChange={(v) => set({ overlay: { ...ov, position: v } })} />
-              </div>
-              <div className="row" style={{ marginTop: 8 }}>
-                <span className="label" style={{ width: 80, flex: 'none' }}>Fundo</span>
-                <NumberField
-                  className="grow"
-                  unit="%"
-                  min={0}
-                  max={100}
-                  value={bg ? Math.round((parseInt(bg.slice(7, 9) || 'ff', 16) / 255) * 100) : 0}
-                  onChange={(v, o) => {
-                    const a = Math.round((Math.max(0, Math.min(100, v)) / 100) * 255);
-                    ed.setInteraction(ids, { ...it, overlay: { ...ov, background: a ? `#000000${a.toString(16).padStart(2, '0')}` : '' } }, o.merge);
-                  }}
-                />
-              </div>
-              <div style={{ marginTop: 8 }}>
-                <Check checked={ov.closeOutside !== false} onChange={(v) => set({ overlay: { ...ov, closeOutside: v } })} label="Fechar ao clicar fora" />
-              </div>
-            </>
-          )}
-          {(it?.action === 'navigate' || it?.action === 'overlay') && (
-            <>
-              {it.action === 'navigate' && (
-                <div className="row" style={{ marginTop: 8 }}>
-                  <span className="label" style={{ width: 80, flex: 'none' }}><Link2 size={11} style={{ verticalAlign: -1 }} /> Destino</span>
-                  <Select className="grow" value={it.target ?? ''} options={list.filter((s) => s.id !== own?.id).map((s) => ({ value: s.id, label: s.name }))} onChange={(v) => set({ target: v })} />
+              {it.trigger === 'after-delay' && (
+                <div className="row" style={row}>
+                  <span className="label" style={lab}>Espera</span>
+                  <NumberField className="grow" unit="ms" min={0} max={60000} step={100} value={it.delay ?? 0} onChange={(v, o) => patch(i, { delay: Math.round(v) }, o.merge)} />
                 </div>
               )}
-              {it.target && !ed.model.index.get(it.target) && <div className="label" style={{ color: 'var(--danger)', marginTop: 4 }}>O frame de destino não existe mais.</div>}
-              <div className="row" style={{ marginTop: 8 }}>
-                <span className="label" style={{ width: 80, flex: 'none' }}>Transição</span>
-                <Select className="grow" value={it.transition ?? 'instant'} options={TRANSITIONS} onChange={(v) => set({ transition: v })} />
-              </div>
-              {it.transition && it.transition !== 'instant' && (
-                <div className="row" style={{ marginTop: 8 }}>
-                  <span className="label" style={{ width: 80, flex: 'none' }}>Duração</span>
-                  <NumberField className="grow" unit="ms" min={50} max={3000} step={10} value={it.duration ?? 300} onChange={(v, o) => ed.setInteraction(ids, { ...it, duration: Math.round(v) }, o.merge)} />
-                </div>
-              )}
-            </>
-          )}
+              <StepFields step={it} c={c} onChange={(st, merge) => setStep(i, st, merge)} />
+            </div>
+          ))}
           {own && nodes[0].id === own.id && (
             <button className="btn small ghost" style={{ marginTop: 10 }} onClick={() => ed.setFlowStart(own.id)} disabled={start?.id === own.id}>
               <Flag size={12} /> {start?.id === own.id ? 'Esta tela é o início' : 'Usar como tela inicial'}

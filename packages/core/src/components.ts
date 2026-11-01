@@ -9,6 +9,8 @@ import type { Op } from './ops';
 export type FindComponent = ((id: string, library?: string) => ContainerNode | undefined) & {
   /** Conjunto de variantes que contém o componente (se ele for uma variante). */
   setOf?: (id: string, library?: string) => ContainerNode | undefined;
+  /** Apresentação do protótipo: aplica as variáveis ligadas a um nó de dentro da instância (devolve se mudou). */
+  bind?: (n: SceneNode) => boolean;
 };
 
 /** Procura um componente numa lista que pode ter conjuntos de variantes. */
@@ -203,19 +205,41 @@ export function resolveInstance(inst: InstanceNode, find: FindComponent, measure
         }
         if (o.fills) n.fills = clone(o.fills);
         if (o.visible !== undefined) n.visible = o.visible;
-        if (o.componentId && n.type === 'instance') swapTo(n, o.componentId, n.library);
+        if (o.componentId && n.type === 'instance') swapTo(n, o.componentId, o.library !== undefined ? o.library || undefined : n.library);
         if (o.strokes) n.strokes = clone(o.strokes);
         if (o.opacity !== undefined) n.opacity = o.opacity;
         if (o.sizing) n.sizing = { ...o.sizing };
         if (o.width !== undefined) n.width = o.width;
         if (o.height !== undefined) n.height = o.height;
         if (o.autoResize && n.type === 'text') n.autoResize = o.autoResize;
+        if (o.style && n.type === 'text') n.style = { ...n.style, ...o.style };
+        if (o.layout && 'children' in n && n.layout) n.layout = { ...n.layout, ...o.layout };
+        if (o.cornerRadius !== undefined) n.cornerRadius = o.cornerRadius;
+        if (o.bindings) n.bindings = { ...n.bindings, ...o.bindings };
+      }
+      if (find.bind && n.bindings) {
+        // variante escolhida por variável: troca como um override (tamanho e overrides acompanham)
+        const was = n.type === 'instance' ? n.componentId : '';
+        find.bind(n);
+        if (n.type === 'instance' && n.componentId !== was) {
+          const to = n.componentId;
+          n.componentId = was;
+          swapTo(n, to, n.library);
+        }
       }
       if (n.type === 'instance') {
         // overrides do pai para nós dentro da instância aninhada: "<idAninhada>/<idInterno>"
         const nested: InstanceNode = { ...n, overrides: { ...(n.overrides ?? {}) } };
         const prefix = `${n.id}/`;
-        for (const [k, v] of Object.entries(overrides)) if (k.startsWith(prefix)) nested.overrides![k.slice(prefix.length)] = v;
+        // os de fora valem por cima, campo a campo (mudar só a cor não apaga o texto trocado dentro do componente)
+        for (const [k, v] of Object.entries(overrides)) {
+          if (!k.startsWith(prefix)) continue;
+          const inner = k.slice(prefix.length);
+          const merged = { ...nested.overrides![inner], ...v };
+          if (v.text !== undefined && !v.runs) delete merged.runs; // trechos de estilo valem só para o texto deles
+          if (v.bindings) merged.bindings = { ...nested.overrides![inner]?.bindings, ...v.bindings };
+          nested.overrides![inner] = merged;
+        }
         // componente trocado: os overrides apontavam para o antigo; seguem para as camadas de mesmo nome
         const from = swappedFrom.get(n.id);
         const to = from && find(nested.componentId, nested.library);
@@ -291,6 +315,7 @@ export function resolveInstance(inst: InstanceNode, find: FindComponent, measure
     strokes: inst.strokes ?? tree.strokes,
     effects: inst.effects ?? tree.effects,
     cornerRadius: inst.cornerRadius ?? tree.cornerRadius,
+    instanceOf: main.id,
   };
 }
 

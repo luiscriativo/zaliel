@@ -1,7 +1,7 @@
 // Liga o CanvasKit ao elemento <canvas>: carregamento, laço de desenho, medida de texto e exportação.
 import CanvasKitInit, { type CanvasKit } from 'canvaskit-wasm';
 import { FontRegistry, Renderer, booleanPathData, outlineData, normalizePath, type PathData } from '@zaliel/renderer';
-import type { ContainerNode, SceneNode, TextNode } from '@zaliel/core';
+import type { ContainerNode, SceneNode, TextNode, ZalDocument } from '@zaliel/core';
 import type { Editor } from '../editor';
 import { drawOverlay } from './overlay';
 import type { Interaction } from './interaction';
@@ -161,8 +161,9 @@ export class CanvasHost {
     });
   }
 
-  exportImage(n: SceneNode, scale: number, format: 'png' | 'jpg' | 'webp'): Uint8Array | null {
-    return this.renderer.exportImage(this.editor.doc, n, this.editor.resolve, scale, format);
+  /** Imagem de um nó. `view`: documento e árvores de outro estado (as variáveis da apresentação). */
+  exportImage(n: SceneNode, scale: number, format: 'png' | 'jpg' | 'webp', view?: { doc: ZalDocument; resolve: (n: SceneNode) => SceneNode }): Uint8Array | null {
+    return this.renderer.exportImage(view?.doc ?? this.editor.doc, n, view?.resolve ?? this.editor.resolve, scale, format);
   }
 
   /** Pixels RGBA de um nó (para o PDF). */

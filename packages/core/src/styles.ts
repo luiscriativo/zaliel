@@ -24,7 +24,7 @@ export function slotType(slot: StyleSlot): Style['type'] {
 
 /** Propriedades de texto que um estilo de texto carrega (alinhamento fica no nó). */
 export function textStyleOf(st: TextStyle): TextStyle {
-  const { align: _a, verticalAlign: _v, ...rest } = st;
+  const { align: _a, verticalAlign: _v, maxLines: _m, ...rest } = st;
   return clone(rest);
 }
 
@@ -85,9 +85,15 @@ export function releaseStyle(doc: ZalDocument, styleId: string): Op[] {
 
 /** Quantos nós usam o estilo. */
 export function styleUsage(doc: ZalDocument, styleId: string): number {
-  let count = 0;
+  return styleUsageCounts(doc).get(styleId) ?? 0;
+}
+
+/** Quantos nós usam cada estilo (uma passada só pelo documento). */
+export function styleUsageCounts(doc: ZalDocument): Map<string, number> {
+  const out = new Map<string, number>();
   for (const page of doc.pages) walk(page.children, (n) => {
-    if (n.styles && Object.values(n.styles).includes(styleId)) count++;
+    if (!n.styles) return;
+    for (const id of new Set(Object.values(n.styles))) if (id) out.set(id, (out.get(id) ?? 0) + 1);
   });
-  return count;
+  return out;
 }
