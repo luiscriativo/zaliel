@@ -102,14 +102,14 @@ import {
   bindTree,
   truthy,
 } from '@zaliel/core';
-import type { Platform, Settings } from './platform';
+import type { Platform, Settings, ViewerTarget } from './platform';
 import { DEFAULT_SETTINGS } from './platform';
 import type { CanvasHost } from './engine/host';
 import { loadChunk, STALE_BUILD_EVENT } from './chunks';
 
 export type Tool = 'move' | 'hand' | 'frame' | 'rect' | 'ellipse' | 'line' | 'polygon' | 'star' | 'text' | 'pen' | 'comment';
 export type Channel = 'doc' | 'selection' | 'view' | 'ui' | 'tool';
-export type Dialog = null | 'settings' | 'shortcuts' | 'about' | 'variables' | 'updates' | 'versions' | 'find' | 'exportBatch';
+export type Dialog = null | 'settings' | 'shortcuts' | 'about' | 'variables' | 'updates' | 'versions' | 'find' | 'exportBatch' | 'publish';
 
 export interface Toast {
   id: number;
@@ -3223,6 +3223,60 @@ export class Editor {
     const secs = ((performance.now() - t0) / 1000).toFixed(1);
     this.toast('success', `${res.count} arquivo${res.count === 1 ? '' : 's'} exportado${res.count === 1 ? '' : 's'} (${secs} s).`, { detail: res.folder, action: { label: 'Mostrar a pasta', run: () => this.platform.revealFile(res.folder) } });
     return true;
+  }
+
+  // ── Visualizador web (telas publicadas para os devs) ───────────────────────
+
+  /** Onde este arquivo foi publicado da última vez (lembrado pelo caminho do .zal). */
+  viewerTarget(): ViewerTarget | null {
+    const p = this.filePath;
+    return p ? (this.settings.viewerTargets?.[p] ?? null) : null;
+  }
+
+  /** Publica o arquivo numa pasta do visualizador (o visualizador, o documento, as imagens e as fontes). */
+  async publishToViewer(t: ViewerTarget): Promise<boolean> {
+    const api = this.platform.viewer;
+    if (!api || this.home) return false;
+    try {
+      const res = await api.publish({ folder: t.folder, text: serialize(this.doc), id: t.id, title: t.title, url: t.url, pages: t.pages });
+      if (this.filePath) await this.setSettings({ viewerTargets: { ...(this.settings.viewerTargets ?? {}), [this.filePath]: { ...t, id: res.id } } });
+      const fonts = res.missingFonts.length ? ` Sem as fontes ${res.missingFonts.join(', ')} (não estão neste computador; aparecem com a Inter).` : '';
+      this.toast('success', `“${res.name}” publicado: ${res.screens} tela${res.screens === 1 ? '' : 's'}.`, {
+        detail: `Faça o commit da pasta ${res.folder} para os devs verem.${fonts}`,
+        action: { label: 'Mostrar a pasta', run: () => this.platform.revealFile(res.folder) },
+      });
+      return true;
+    } catch (e) {
+      // erros que vêm do processo principal chegam com o prefixo do IPC
+      const msg = String((e as Error)?.message ?? e).replace(/^Error invoking remote method '[^']+': (Error: )?/, '');
+      this.toast('error', 'Não foi possível publicar.', { detail: friendlyFsError(msg) });
+      return false;
+    }
+  }
+
+  /** Link da camada no visualizador publicado (precisa do endereço no destino deste arquivo). */
+  viewerLink(id: string | undefined = this.selection[0]): string | null {
+    const t = this.viewerTarget();
+    if (!t?.url || !id || (t.pages.length && !t.pages.includes(this.pageId))) return null;
+    // a tela é a camada do topo da página (para camadas de dentro de instâncias, a da instância)
+    const own = id.split('/')[0];
+    if (!this.model.index.get(own)) return null;
+    const chain = this.model.index.ancestors(own);
+    const screen = chain.length ? chain[chain.length - 1].id : own;
+    const q = new URLSearchParams({ arquivo: t.id, pagina: this.pageId, tela: screen });
+    if (id !== screen) q.set('camada', id);
+    return `${t.url.endsWith('/') ? t.url : `${t.url}/`}#${q.toString()}`;
+  }
+
+  async copyViewerLink(): Promise<void> {
+    const link = this.viewerLink();
+    if (!link) return;
+    try {
+      await navigator.clipboard.writeText(link);
+      this.toast('success', 'Link do visualizador copiado.', { detail: link });
+    } catch {
+      this.toast('error', 'Não foi possível copiar o link.', { detail: link });
+    }
   }
 
   /**

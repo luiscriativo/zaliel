@@ -52,6 +52,11 @@ const api = {
       ipcRenderer.send('automation:ready');
     },
   },
+  viewer: {
+    pickFolder: (start?: string) => ipcRenderer.invoke('viewer:pick-folder', start),
+    inspect: (folder: string) => ipcRenderer.invoke('viewer:inspect', folder),
+    publish: (req: unknown) => ipcRenderer.invoke('viewer:publish', req),
+  },
   update: {
     status: () => ipcRenderer.invoke('update:status'),
     check: () => ipcRenderer.invoke('update:check'),

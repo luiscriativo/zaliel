@@ -1,5 +1,5 @@
 // Implementação da Platform do editor usando a ponte do preload.
-import type { Platform, UpdateStatus } from '@zaliel/editor';
+import type { Platform, UpdateStatus, ViewerFolderInfo, ViewerPublishResult } from '@zaliel/editor';
 import type { ZalielApi } from '../preload';
 
 declare global {
@@ -46,6 +46,11 @@ export async function createPlatform(): Promise<Platform> {
       serve: z.automation.serve,
       readBinary: z.automation.readBinary,
       writeFile: z.automation.writeFile,
+    },
+    viewer: {
+      pickFolder: z.viewer.pickFolder as (start?: string) => Promise<string | null>,
+      inspect: z.viewer.inspect as (folder: string) => Promise<ViewerFolderInfo>,
+      publish: z.viewer.publish as (req: Parameters<NonNullable<Platform['viewer']>['publish']>[0]) => Promise<ViewerPublishResult>,
     },
     update: {
       status: z.update.status as () => Promise<UpdateStatus>,

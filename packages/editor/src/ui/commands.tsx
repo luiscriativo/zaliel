@@ -3,7 +3,7 @@ import type { ReactNode } from 'react';
 import {
   Copy, Scissors, Clipboard, CopyPlus, Trash2, Group, Ungroup, Frame, Component, Unlink, Rows3, Eye, Lock,
   FilePlus, FolderOpen, Save, ImagePlus, Download, ZoomIn, ZoomOut, Maximize2, Scan, Keyboard, Info, RefreshCw, Settings, Undo2, Redo2, Grid3x3, Magnet, Variable, AppWindow, X,
-  FileInput, History, Search, MessageCircle, Image as ImageIcon, Code, LayoutTemplate, PencilLine, FolderDown, FlipHorizontal2, FlipVertical2, SquaresUnite, SquaresSubtract, SquaresIntersect, SquaresExclude, PenTool, Spline, Ruler, LayoutGrid, Play, FileText, Layers2, SquarePlus, SquareDashed, SquareSquare,
+  FileInput, History, Search, MessageCircle, Image as ImageIcon, Code, LayoutTemplate, PencilLine, FolderDown, FlipHorizontal2, FlipVertical2, SquaresUnite, SquaresSubtract, SquaresIntersect, SquaresExclude, PenTool, Spline, Ruler, LayoutGrid, Play, FileText, Layers2, SquarePlus, SquareDashed, SquareSquare, Globe, Link2,
 } from 'lucide-react';
 import type { Editor, Tool } from '../editor';
 import { isMac } from './hooks';
@@ -69,6 +69,7 @@ export const COMMANDS: Command[] = [
   { id: 'file.exportSvg', label: 'Exportar seleção como SVG', run: (ed) => ed.exportSelection('svg'), enabled: hasSel },
   { id: 'file.exportBatch', label: 'Exportar várias telas…', keys: ['Mod+Shift+Alt+E'], icon: <FolderDown size={14} />, run: (ed) => ed.openDialog('exportBatch'), enabled: doc },
   { id: 'file.exportPdf', label: 'Exportar frames da página em PDF…', icon: <FileText size={14} />, run: (ed) => ed.exportPdf(), enabled: doc },
+  { id: 'file.publishViewer', label: 'Publicar para o visualizador…', keys: ['Mod+Alt+P'], icon: <Globe size={14} />, run: (ed) => ed.openDialog('publish'), enabled: (ed) => doc(ed) && !!ed.platform.viewer },
   { id: 'file.saveVersion', label: 'Histórico de versões…', keys: ['Mod+Alt+H'], icon: <History size={14} />, run: (ed) => ed.openDialog('versions'), enabled: doc },
   { id: 'file.autoSave', label: 'Salvar automaticamente', run: (ed) => ed.setSettings({ autoSave: !ed.settings.autoSave }), checked: (ed) => ed.settings.autoSave },
   { id: 'file.close', label: 'Fechar aba', keys: ['Mod+W'], icon: <X size={14} />, run: (ed) => ed.closeDocument(), enabled: doc },
@@ -79,6 +80,7 @@ export const COMMANDS: Command[] = [
   { id: 'edit.cut', label: 'Recortar', keys: ['Mod+X'], icon: <Scissors size={14} />, run: (ed) => ed.copy(true), enabled: hasSel },
   { id: 'edit.copy', label: 'Copiar', keys: ['Mod+C'], icon: <Copy size={14} />, run: (ed) => ed.copy(), enabled: hasSel },
   { id: 'edit.paste', label: 'Colar', keys: ['Mod+V'], icon: <Clipboard size={14} />, run: (ed) => ed.paste(), enabled: doc },
+  { id: 'edit.copyViewerLink', label: 'Copiar link do visualizador', icon: <Link2 size={14} />, run: (ed) => void ed.copyViewerLink(), enabled: (ed) => ed.selection.length === 1 && !!ed.viewerLink() },
   { id: 'edit.copyPng', label: 'Copiar como PNG', keys: ['Mod+Shift+C'], icon: <ImageIcon size={14} />, run: (ed) => ed.copyAs('png'), enabled: one },
   { id: 'edit.copySvg', label: 'Copiar como SVG', icon: <Code size={14} />, run: (ed) => ed.copyAs('svg'), enabled: one },
   { id: 'edit.duplicate', label: 'Duplicar', keys: ['Mod+D'], icon: <CopyPlus size={14} />, run: (ed) => ed.duplicate(10), enabled: hasSel },

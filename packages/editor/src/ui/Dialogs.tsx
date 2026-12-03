@@ -6,7 +6,7 @@ import { COMMANDS, keyLabel } from './commands';
 import { NumberField, Seg, Check, TextField } from './controls';
 import { PaintPicker } from './ColorPicker';
 import type { UpdateStatus } from '../platform';
-import { VersionsDialog, FindPanel, ExportBatchDialog } from './FileDialogs';
+import { VersionsDialog, FindPanel, ExportBatchDialog, PublishDialog } from './FileDialogs';
 import { AutomationSettings } from './AutomationSettings';
 
 export function Dialog(props: { title: string; onClose: () => void; children: ReactNode; footer?: ReactNode; wide?: boolean }) {
@@ -46,6 +46,8 @@ export function Dialogs() {
       return <FindPanel onClose={close} />;
     case 'exportBatch':
       return <ExportBatchDialog onClose={close} />;
+    case 'publish':
+      return ed.platform.viewer ? <PublishDialog onClose={close} /> : null;
     default:
       return null;
   }

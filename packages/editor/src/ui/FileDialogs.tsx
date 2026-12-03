@@ -1,10 +1,12 @@
-// Diálogos do arquivo: histórico de versões, localizar e substituir, exportação em lote.
-import { useMemo, useState, type ReactNode } from 'react';
-import { History, RotateCcw, CopyPlus, Trash2, Pencil, X, Search, Replace, ChevronUp, ChevronDown, FolderDown } from 'lucide-react';
+// Diálogos do arquivo: histórico de versões, localizar e substituir, exportação em lote, publicar.
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import { History, RotateCcw, CopyPlus, Trash2, Pencil, X, Search, Replace, ChevronUp, ChevronDown, FolderDown, Globe, FolderOpen } from 'lucide-react';
+import { screens } from '@zaliel/core';
 import type { BatchExport, FindOptions } from '../editor';
+import type { ViewerFolderInfo } from '../platform';
 import { useEditor, timeAgo } from './hooks';
 import { Dialog } from './Dialogs';
-import { Seg, Select } from './controls';
+import { Seg, Select, Check } from './controls';
 
 // ── Exportar várias telas ────────────────────────────────────────────────────
 
@@ -103,6 +105,152 @@ export function ExportBatchDialog({ onClose }: { onClose: () => void }) {
         {names.length > 8 && <li className="muted">…e mais {names.length - 8}</li>}
         {!names.length && <li className="muted">{o.scope === 'selection' ? 'Nada selecionado.' : 'Nenhum frame encontrado.'}</li>}
       </ul>
+    </Dialog>
+  );
+}
+
+// ── Publicar para o visualizador ─────────────────────────────────────────────
+
+const slug = (s: string) =>
+  s
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '');
+
+/** Caminho longo: mostra só o fim (é a parte que diz qual projeto é). */
+const shortPath = (p: string) => {
+  const sep = p.includes('\\') ? '\\' : '/';
+  const parts = p.split(/[\\/]/);
+  return parts.length > 4 && p.length > 48 ? `…${sep}${parts.slice(-3).join(sep)}` : p;
+};
+
+const baseName = (p: string) => p.split(/[\\/]/).pop()!.replace(/\.[^.]+$/, '');
+
+export function PublishDialog({ onClose }: { onClose: () => void }) {
+  const ed = useEditor('doc', 'ui');
+  const api = ed.platform.viewer!;
+  const saved = ed.viewerTarget();
+  const [folder, setFolder] = useState(saved?.folder ?? '');
+  const [id, setId] = useState(saved?.id ?? slug(ed.filePath ? baseName(ed.filePath) : ed.doc.name));
+  const [title, setTitle] = useState(saved?.title ?? '');
+  const [url, setUrl] = useState(saved?.url ?? '');
+  const [pages, setPages] = useState<Set<string>>(() => new Set(saved?.pages.length ? saved.pages : ed.doc.pages.map((p) => p.id)));
+  const [info, setInfo] = useState<ViewerFolderInfo | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    let live = true;
+    if (!folder) return setInfo(null);
+    void api.inspect(folder).then((i) => {
+      if (!live) return;
+      setInfo(i);
+      // a pasta já tem título e endereço: aproveita (sem apagar o que a pessoa digitou)
+      if (i.title) setTitle((t) => t || i.title!);
+      if (i.url) setUrl((u) => u || i.url!);
+    });
+    return () => {
+      live = false;
+    };
+  }, [folder, api]);
+
+  const choose = async () => {
+    const f = await api.pickFolder(folder || undefined);
+    if (f) setFolder(f);
+  };
+  const allPages = pages.size === ed.doc.pages.length;
+  const count = ed.doc.pages.filter((p) => pages.has(p.id)).reduce((n, p) => n + screens(p).length, 0);
+  const others = (info?.files ?? []).filter((f) => f.id !== id);
+  const replacing = info?.files.find((f) => f.id === id);
+  const ok = !!folder && !!slug(id) && pages.size > 0 && info?.usable !== false && !busy;
+
+  return (
+    <Dialog
+      title="Publicar para o visualizador"
+      onClose={onClose}
+      footer={
+        <>
+          <span className="muted" style={{ marginRight: 'auto', fontSize: 12 }}>{count} tela{count === 1 ? '' : 's'}</span>
+          <button className="btn ghost" onClick={onClose}>Cancelar</button>
+          <button
+            className="btn primary"
+            disabled={!ok}
+            onClick={async () => {
+              setBusy(true);
+              const done = await ed.publishToViewer({ folder, id: slug(id), title: title.trim() || undefined, url: url.trim() || undefined, pages: allPages ? [] : [...pages] });
+              setBusy(false);
+              if (done) onClose();
+            }}
+          >
+            <Globe size={14} /> {busy ? 'Publicando…' : replacing ? 'Publicar de novo' : 'Publicar'}
+          </button>
+        </>
+      }
+    >
+      <p className="publish-intro">
+        Os devs abrem as telas no navegador, sem instalar nada e sem poder editar: medem, veem as cores, o texto e o CSS, e copiam o link de cada tela.
+        Publique numa pasta do projeto (ex.: <code>public/zaliel</code>) e faça o commit.
+      </p>
+      <div className="publish-field">
+        <div className="s-title">Pasta</div>
+        <div className="row" style={{ gap: 6 }}>
+          <div className={`publish-path ${folder ? '' : 'muted'}`} title={folder}>{folder ? shortPath(folder) : 'Nenhuma pasta escolhida'}</div>
+          <button className="btn" onClick={choose}><FolderOpen size={14} /> Escolher…</button>
+        </div>
+        {info && !info.usable && <div className="s-desc danger">Esta pasta já tem outros arquivos. Escolha uma pasta vazia ou uma onde o visualizador já foi publicado.</div>}
+        {info?.usable && !info.files.length && <div className="s-desc">{info.exists ? 'Pasta vazia: o visualizador vai ser criado nela.' : 'A pasta vai ser criada.'}</div>}
+        {others.length > 0 && <div className="s-desc">Também publicados aqui: {others.map((f) => f.nome).join(', ')}.</div>}
+      </div>
+      <div className="publish-grid">
+        <div className="publish-field">
+          <div className="s-title">Nome no link</div>
+          <label className="field text">
+            <input value={id} onChange={(e) => setId(e.target.value)} onBlur={() => setId((v) => slug(v))} spellCheck={false} />
+          </label>
+          <div className="s-desc">{replacing ? 'Já existe: a versão publicada é trocada por esta.' : 'Mantenha o mesmo nome para os links antigos continuarem valendo.'}</div>
+        </div>
+        <div className="publish-field">
+          <div className="s-title">Título do projeto</div>
+          <label className="field text">
+            <input value={title} onChange={(e) => setTitle(e.target.value)} placeholder={ed.doc.name} />
+          </label>
+          <div className="s-desc">Aparece no topo do visualizador.</div>
+        </div>
+      </div>
+      <div className="publish-field">
+        <div className="s-title">Endereço publicado <span className="muted">(opcional)</span></div>
+        <label className="field text">
+          <input value={url} onChange={(e) => setUrl(e.target.value)} placeholder="http://10.0.2.125:9001/zaliel/" spellCheck={false} />
+        </label>
+        <div className="s-desc">Com o endereço, o menu do botão direito numa camada ganha “Copiar link do visualizador”.</div>
+      </div>
+      <div className="publish-field">
+        <div className="s-title">Páginas</div>
+        <ul className="publish-pages">
+          {ed.doc.pages.map((p) => (
+            <li key={p.id}>
+              <Check
+                checked={pages.has(p.id)}
+                onChange={(on) =>
+                  setPages((s) => {
+                    const n = new Set(s);
+                    if (on) n.add(p.id);
+                    else n.delete(p.id);
+                    return n;
+                  })
+                }
+                label={
+                  <>
+                    {p.name} <span className="muted">· {screens(p).length}</span>
+                  </>
+                }
+              />
+            </li>
+          ))}
+        </ul>
+      </div>
+      {!ed.filePath && <p className="s-desc">Salve o arquivo para o Zaliel lembrar deste destino na próxima vez.</p>}
     </Dialog>
   );
 }
