@@ -6,7 +6,7 @@ import type { Tool } from '../editor';
 import type { RecentFile } from '../platform';
 
 const MENUS: { label: string; items: MenuEntry[] }[] = [
-  { label: 'Arquivo', items: ['file.new', 'file.newWindow', 'file.open', 'file.importDesign', '-', 'file.save', 'file.saveAs', 'file.autoSave', 'file.saveVersion', '-', 'file.import', 'file.exportPng', 'file.exportSvg', 'file.exportPdf', 'file.exportBatch', '-', 'app.settings', '-', 'file.close'] },
+  { label: 'Arquivo', items: ['file.new', 'file.newWindow', 'file.open', 'file.importDesign', '-', 'file.save', 'file.saveAs', 'file.autoSave', 'file.saveVersion', '-', 'file.import', 'file.exportPng', 'file.exportSvg', 'file.exportPdf', 'file.exportBatch', 'file.publishViewer', '-', 'app.settings', '-', 'file.close'] },
   { label: 'Editar', items: ['edit.undo', 'edit.redo', '-', 'edit.cut', 'edit.copy', 'edit.paste', 'edit.duplicate', 'edit.delete', '-', 'edit.selectAll', 'edit.find'] },
   {
     label: 'Objeto',

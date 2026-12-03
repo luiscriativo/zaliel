@@ -20,5 +20,5 @@
       "@zaliel/editor": ["packages/editor/src/index.ts"]
     }
   },
-  "include": ["packages/*/src", "packages/*/test", "apps/desktop/src", "apps/desktop/electron.vite.config.ts"]
+  "include": ["packages/*/src", "packages/*/test", "apps/desktop/src", "apps/desktop/test", "apps/desktop/electron.vite.config.ts", "apps/viewer/src", "apps/viewer/test", "apps/viewer/vite.config.ts"]
 }

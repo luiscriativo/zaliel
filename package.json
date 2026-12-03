@@ -11,6 +11,9 @@
   "scripts": {
     "dev": "npm run dev -w @zaliel/desktop",
     "build": "npm run build -w @zaliel/desktop",
+    "build:viewer": "npm run build -w @zaliel/viewer",
+    "dev:viewer": "npm run dev -w @zaliel/viewer",
+    "publicar": "node --experimental-strip-types --no-warnings scripts/publicar-visualizador.mjs",
     "dist": "npm run dist -w @zaliel/desktop",
     "test": "vitest run",
     "check": "tsc -p tsconfig.json --noEmit"

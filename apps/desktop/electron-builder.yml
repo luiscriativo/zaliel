@@ -22,6 +22,9 @@ asarUnpack:
 extraResources:
   - from: ../../LICENSE
     to: LICENSE.txt
+  # visualizador web que o app copia ao publicar (Arquivo → Publicar para o visualizador…)
+  - from: ../viewer/dist
+    to: visualizador
 
 # Arquivos .zal abrem no Zaliel com duplo clique (Windows, macOS e Linux)
 fileAssociations:

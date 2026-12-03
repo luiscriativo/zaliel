@@ -7,6 +7,7 @@ import { Updater } from './updater';
 import { IMPORT_EXTENSIONS } from './importer';
 import createImportWorker from './import-worker?nodeWorker';
 import { startAutomation, newToken, DEFAULT_PORT, type AutomationServer, type AutomationSettings } from './automation';
+import { publish as publishViewer, readTarget as readViewerTarget } from './publish';
 
 // Gancho de desenvolvimento: perfil separado para testes (--user-data=<pasta>)
 const userDataArg = process.argv.find((a) => a.startsWith('--user-data='));
@@ -375,6 +376,33 @@ function registerIpc() {
     return Promise.all(r.filePaths.map(async (p) => ({ name: path.basename(p), mime: mime[path.extname(p).slice(1).toLowerCase()] ?? 'image/png', data: (await fs.readFile(p)).toString('base64') })));
   });
   ipcMain.handle('file:reveal', (_e, p: string) => shell.showItemInFolder(p));
+
+  // ── Visualizador web ──
+  // o build do visualizador vai junto do app (em desenvolvimento, direto de apps/viewer/dist)
+  const viewerDir = () => (app.isPackaged ? path.join(process.resourcesPath, 'visualizador') : path.join(app.getAppPath(), '..', 'viewer', 'dist'));
+  ipcMain.handle('viewer:pick-folder', async (e, start?: string) => {
+    const win = BrowserWindow.fromWebContents(e.sender)!;
+    const r = await dialog.showOpenDialog(win, {
+      title: 'Pasta do visualizador',
+      buttonLabel: 'Usar esta pasta',
+      defaultPath: start,
+      properties: ['openDirectory', 'createDirectory', 'promptToCreate'],
+    });
+    return r.canceled || !r.filePaths[0] ? null : r.filePaths[0];
+  });
+  ipcMain.handle('viewer:inspect', async (_e, folder: string) => {
+    const t = await readViewerTarget(folder);
+    return {
+      exists: t.exists,
+      usable: t.usable,
+      title: t.manifest?.titulo || null,
+      url: t.manifest?.endereco ?? null,
+      files: (t.manifest?.arquivos ?? []).map((f) => ({ id: f.id, nome: f.nome, atualizado: f.atualizado })),
+    };
+  });
+  ipcMain.handle('viewer:publish', (_e, req: { folder: string; text: string; id: string; title?: string; url?: string; pages: string[] }) =>
+    publishViewer({ folder: req.folder, viewerDir: viewerDir(), docText: req.text, id: req.id, title: req.title, url: req.url ?? '', pages: req.pages }),
+  );
   // links do protótipo: só endereços da web e e-mail, abertos no navegador do sistema
   ipcMain.handle('shell:open-link', async (_e, url: string) => {
     if (typeof url === 'string' && /^(https?:\/\/|mailto:)/i.test(url.trim())) await shell.openExternal(url.trim());

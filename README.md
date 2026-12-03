@@ -46,10 +46,20 @@ O Zaliel é um editor de interfaces feito para quem não pode (ou não quer) usa
 - **Histórico de versões** dentro do próprio arquivo: versões com nome, versões automáticas ao salvar, restaurar ou abrir como cópia.
 - **Espelhar** na horizontal e na vertical (Shift+H, Shift+V) e **texto em caminho** (selecione um texto e uma forma).
 - **Exportação** em PNG, JPG, WebP (0,5× a 4×), SVG e PDF (uma página por frame), e **exportação de várias telas de uma vez** para uma pasta, com padrão de nomes (`{pagina}/{n} - {nome}`) e várias escalas.
+- **Visualizador para devs** (**Arquivo → Publicar para o visualizador…**): grava numa pasta do projeto (ex.: `public/zaliel`) um site estático, só leitura, com as telas. Os devs abrem no navegador e inspecionam cada camada (medidas, distâncias, cores com o nome da variável, texto e CSS), baixam PNG/SVG ou o próprio `.zal` e copiam o **link de cada tela ou camada**, que abre já com o foco nela. Veja [docs/VISUALIZADOR.md](docs/VISUALIZADOR.md).
 - **Importação de imagens** por arquivo, arrastar e soltar ou colar.
 - **Importar arquivos de design** (**Arquivo → Importar arquivo…** ou arrastar para o canvas): páginas, camadas, componentes e variantes, variáveis com modos, estilos, auto layout, vetores, imagens e ligações de protótipo viram um documento `.zal` editável. Os componentes de bibliotecas do Figma viram bibliotecas do Zaliel (arquivos `.zal` em `Documentos/Bibliotecas do Zaliel/Figma`), que vão ganhando os componentes que faltam a cada arquivo importado. Ao final, o app avisa as fontes que faltam e o que não pôde ser convertido. Arquivos grandes são lidos em segundo plano, sem travar a janela.
 - **Segurança do trabalho**: salvamento automático (opcional), cópia de recuperação a cada 20 segundos (o app oferece recuperar após uma falha), gravação atômica (o arquivo não corrompe se faltar luz), aviso antes de fechar com alterações.
 - **Tema claro e escuro**, atalhos de teclado e menus completos.
+
+## Visualizador para devs
+
+```bash
+npm run build:viewer
+npm run publicar -- ../meu-projeto/public/zaliel "Telas.zal" --titulo "Meu projeto"
+```
+
+O app faz o mesmo pelo menu **Arquivo → Publicar para o visualizador…** (e lembra a pasta de cada arquivo). Detalhes em [docs/VISUALIZADOR.md](docs/VISUALIZADOR.md).
 
 ## Sem internet, de verdade
 
@@ -66,6 +76,7 @@ Monorepo em TypeScript (npm workspaces):
 | `packages/core` | Modelo do documento, schema do `.zal`, operações com desfazer/refazer, auto layout, componentes, variáveis, exportação SVG/PDF e conversão de arquivos importados. Sem interface e sem rede. |
 | `packages/renderer` | Desenho com Skia (CanvasKit) e fontes. |
 | `packages/editor` | Interface do editor em React (canvas, painéis, menus, diálogos). |
+| `apps/viewer` | O visualizador web (só leitura) que o app publica para os devs. |
 | `apps/desktop` | O aplicativo Electron: janelas, arquivos, recuperação, bloqueio de rede, atualização sob demanda. |
 
 Toda alteração no documento é uma **operação** (`set`, `insert`, `remove`, `move`…). É isso que dá desfazer/refazer.

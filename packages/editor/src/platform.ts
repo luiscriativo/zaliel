@@ -47,6 +47,45 @@ export interface Settings {
   author: string;
   /** Servidor local de automação (desligado por padrão). */
   automation?: { enabled: boolean; port: number; token: string };
+  /** Onde cada arquivo foi publicado para o visualizador (pelo caminho do .zal). */
+  viewerTargets?: Record<string, ViewerTarget>;
+}
+
+/** Destino de publicação de um arquivo no visualizador web. */
+export interface ViewerTarget {
+  /** Pasta publicada (ex.: C:/projetos/mock-libra/public/zaliel). */
+  folder: string;
+  /** Id do arquivo nos links. */
+  id: string;
+  /** Páginas publicadas (vazio = todas). */
+  pages: string[];
+  /** Endereço onde a pasta fica no ar (para copiar links direto do editor). */
+  url?: string;
+  /** Título do projeto no visualizador. */
+  title?: string;
+}
+
+/** O que já existe numa pasta do visualizador. */
+export interface ViewerFolderInfo {
+  exists: boolean;
+  /** Dá para publicar ali (vazia ou já é uma pasta do visualizador). */
+  usable: boolean;
+  title: string | null;
+  url: string | null;
+  files: { id: string; nome: string; atualizado: string }[];
+}
+
+export interface ViewerPublishResult {
+  folder: string;
+  id: string;
+  name: string;
+  pages: number;
+  screens: number;
+  images: number;
+  fonts: string[];
+  missingFonts: string[];
+  bytes: number;
+  url: string | null;
 }
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -138,6 +177,12 @@ export interface Platform {
     readBinary(path: string): Promise<string>;
     /** Grava um arquivo (base64 = true: `data` vem em base64). */
     writeFile(path: string, data: string, base64: boolean): Promise<void>;
+  };
+  /** Publicação no visualizador web (opcional: só no app desktop). */
+  viewer?: {
+    pickFolder(start?: string): Promise<string | null>;
+    inspect(folder: string): Promise<ViewerFolderInfo>;
+    publish(req: { folder: string; text: string; id: string; title?: string; url?: string; pages: string[] }): Promise<ViewerPublishResult>;
   };
   update: {
     status(): Promise<UpdateStatus>;

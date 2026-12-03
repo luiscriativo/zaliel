@@ -445,7 +445,7 @@ const LayerRow = memo(function LayerRow({ n, depth, isSel, inSel, open, renaming
 
 /** Menu do botão direito numa camada (os itens que não valem para a seleção somem). */
 export const LAYER_MENU: MenuEntry[] = [
-  'edit.copy', 'edit.paste', 'edit.copyPng', 'edit.copySvg', 'edit.duplicate', 'edit.delete', '-',
+  'edit.copy', 'edit.paste', 'edit.copyPng', 'edit.copySvg', 'edit.copyViewerLink', 'edit.duplicate', 'edit.delete', '-',
   'obj.rename', 'obj.selectParent', 'obj.selectChildren', '-',
   'obj.front', 'obj.forward', 'obj.backward', 'obj.back', '-',
   'obj.group', 'obj.ungroup', 'obj.frame', '-',

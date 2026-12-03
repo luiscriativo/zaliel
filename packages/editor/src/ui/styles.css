@@ -2835,3 +2835,63 @@ kbd {
   line-height: 1.5;
   word-break: break-word;
 }
+
+/* Publicar para o visualizador */
+.publish-intro {
+  margin: 0 0 6px;
+  color: var(--text-2);
+  line-height: 1.5;
+}
+.publish-intro code {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--text);
+}
+.publish-field {
+  padding: 10px 0 4px;
+  min-width: 0;
+}
+.publish-field .s-title {
+  font-weight: 500;
+  margin-bottom: 6px;
+}
+.publish-field .s-desc,
+.dialog .body > .s-desc {
+  color: var(--text-3);
+  margin-top: 5px;
+}
+.publish-field .s-desc.danger {
+  color: var(--danger);
+}
+.publish-field .field {
+  height: 28px;
+}
+.publish-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 14px;
+}
+.publish-path {
+  flex: 1;
+  min-width: 0;
+  height: 28px;
+  line-height: 26px;
+  padding: 0 8px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--bg-input);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  user-select: text;
+}
+.publish-pages {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 160px;
+  overflow: auto;
+}
