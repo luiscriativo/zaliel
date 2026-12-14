@@ -6,13 +6,13 @@ próprio projeto (por exemplo `public/zaliel` de um app React) e sobe junto com 
 
 ## O que os devs conseguem fazer
 
-- Navegar pelas telas (lista à esquerda, com busca) e pelas camadas de cada tela.
+- Navegar pelas páginas e pelas telas (painel da esquerda, como no app: as páginas no topo, as telas com busca embaixo) e pelas camadas de cada tela.
 - Clicar numa camada (a mais de dentro; **Shift+Enter** sobe para a de fora) e ver:
   medidas em relação à tela, auto layout, texto (fonte, peso, tamanho, altura da linha),
   cores com o nome da variável ou do estilo, o componente de onde a camada veio e o **CSS**.
 - Com uma camada escolhida, passar o mouse sobre outra para ver a **distância** entre elas.
 - Clicar em qualquer valor para copiar; baixar a camada em PNG (1×, 2×) ou SVG.
-- Escolher uma **funcionalidade** (no topo, quando o arquivo tem alguma, com busca por nome ou código): a lista passa a mostrar só as telas e os componentes dela, de todas as páginas, e no canvas o resto fica apagado. Ficam à vista as em andamento e as entregues mais recentes; as arquivadas ficam num canto, no fim do seletor. Nas entregues, as telas que mudaram depois da entrega aparecem marcadas.
+- Escolher uma **funcionalidade** (na aba Funcionalidades do painel da esquerda, como no app, com busca por nome ou código): a lista passa a mostrar só as telas e os componentes dela, de todas as páginas, e no canvas o resto fica apagado. A lista separa ativas e entregues; as arquivadas ficam num canto, no rodapé do painel. Nas entregues, as telas que mudaram depois da entrega aparecem marcadas.
 - **Baixar o arquivo .zal** (botão no topo) para abrir no Zaliel do próprio computador. O arquivo é
   remontado no navegador com as imagens de volta dentro dele; vêm só as páginas publicadas, sem o
   histórico de versões nem os comentários.
