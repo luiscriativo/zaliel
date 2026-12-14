@@ -61,6 +61,7 @@ const DocumentSchema = z.looseObject({
   libraries: z.array(z.any()).default([]),
   comments: z.array(z.looseObject({ id: z.string().min(1), pageId: z.string(), x: num, y: num, text: z.string() })).optional(),
   versions: z.array(z.looseObject({ id: z.string().min(1), name: z.string(), createdAt: num, data: z.string() })).optional(),
+  features: z.array(z.looseObject({ id: z.string().min(1), name: z.string(), color: hex, nodes: z.array(z.string()), status: z.enum(['active', 'delivered', 'archived']).optional(), code: z.string().optional() })).optional(),
   assets: z.record(z.string(), z.looseObject({ mime: z.string(), data: z.string() })).default({}),
 });
 
@@ -76,8 +77,8 @@ export const COMPACT_FROM = 40000;
 /** Converte um documento para o texto do arquivo .zal. */
 export function serialize(doc: ZalDocument): string {
   // ordem fixa das chaves de topo: o conteúdo de design primeiro, as imagens por último
-  const { format, version, id, name, settings, pages, variables, styles, libraries, meta, comments, issues, versions, assets } = doc;
-  const ordered = { format, version, id, name, settings, pages, variables, styles, libraries, meta, comments: comments?.length ? comments : undefined, issues: issues?.length ? issues : undefined, versions: versions?.length ? versions : undefined, assets };
+  const { format, version, id, name, settings, pages, variables, styles, libraries, meta, features, comments, issues, versions, assets } = doc;
+  const ordered = { format, version, id, name, settings, pages, variables, styles, libraries, meta, features: features?.length ? features : undefined, comments: comments?.length ? comments : undefined, issues: issues?.length ? issues : undefined, versions: versions?.length ? versions : undefined, assets };
   // arquivos enormes ficam compactos: com indentação passariam do tamanho máximo de texto
   let count = 0;
   for (const p of pages) {

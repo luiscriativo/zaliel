@@ -303,6 +303,22 @@ function pickFont(list: FontFileInfo[], need: FontNeed): FontFileInfo | undefine
   return best;
 }
 
+/** A fonte já publicada mais parecida com a que o texto pede (mesma família; peso e itálico mais perto). */
+function pickPublished(list: ManifestFont[], need: FontNeed): ManifestFont | undefined {
+  const fam = need.family.toLowerCase();
+  let best: ManifestFont | undefined;
+  let bestScore = Infinity;
+  for (const f of list) {
+    if (f.familia.toLowerCase() !== fam) continue;
+    const score = Math.abs(f.peso - need.weight) + (f.italico === need.italic ? 0 : 1000);
+    if (score < bestScore) {
+      bestScore = score;
+      best = f;
+    }
+  }
+  return best;
+}
+
 // ── Publicação ───────────────────────────────────────────────────────────────
 
 async function readManifest(folder: string): Promise<Manifest | null> {
@@ -370,6 +386,15 @@ export async function publish(o: PublishOptions): Promise<PublishResult> {
   doc.pages = pages;
   delete doc.versions;
   delete doc.comments;
+  // funcionalidades: só com as telas das páginas publicadas (as que ficarem vazias não vão)
+  if (Array.isArray(doc.features)) {
+    const tops = new Set(pages.flatMap((p) => (Array.isArray(p.children) ? (p.children as Json[]).map((n) => String(n.id)) : [])));
+    const kept = (doc.features as Json[])
+      .map((f) => ({ ...f, nodes: Array.isArray(f.nodes) ? (f.nodes as unknown[]).map(String).filter((id) => tops.has(id)) : [] }))
+      .filter((f) => f.nodes.length);
+    if (kept.length) doc.features = kept;
+    else delete doc.features;
+  }
   if (isObj(doc.settings)) {
     delete doc.settings.currentPage;
     delete (doc.settings as Json).guides;
@@ -414,11 +439,28 @@ export async function publish(o: PublishOptions): Promise<PublishResult> {
     const e = EMOJI_FAMILIES.find((f) => installed.some((x) => x.families.includes(f)));
     if (e) wanted.push({ family: e, weight: 400, italic: false });
   }
+  // fontes que já estão na pasta (de publicações anteriores, de qualquer computador)
+  const published = (target.manifest?.arquivos ?? []).flatMap((a) => a.fontes).filter((x) => existsSync(path.join(folder, x.arquivo)));
+  const add = (font: ManifestFont) => {
+    if (!fonts.some((x) => x.arquivo === font.arquivo && x.familia === font.familia)) fonts.push(font);
+  };
   for (const need of wanted) {
     if (BUNDLED.has(need.family.toLowerCase())) continue;
     const f = pickFont(installed, need);
+    const fam = need.family.toLowerCase();
     if (!f) {
-      missing.add(need.family);
+      // a fonte não está neste computador, mas já foi publicada (de outro computador): fica a que
+      // já está na pasta, em vez de sumir do visualizador
+      const old = pickPublished(published, need);
+      if (old) add({ ...old, familia: need.family });
+      else missing.add(need.family);
+      continue;
+    }
+    // o mesmo peso já publicado: fica o arquivo que está lá. Assim o visualizador desenha igual
+    // não importa em que computador foi publicado (a Arial do Mac não é a do Windows).
+    const same = published.find((x) => x.familia.toLowerCase() === fam && x.peso === f.weight && x.italico === f.italic);
+    if (same) {
+      add({ ...same, familia: need.family });
       continue;
     }
     let rel = copied.get(f.file);
@@ -430,7 +472,7 @@ export async function publish(o: PublishOptions): Promise<PublishResult> {
       await writeIfChanged(path.join(folder, rel), await fs.readFile(f.file));
       copied.set(f.file, rel);
     }
-    if (!fonts.some((x) => x.arquivo === rel && x.familia === need.family)) fonts.push({ familia: need.family, peso: f.weight, italico: f.italic, arquivo: rel });
+    add({ familia: need.family, peso: f.weight, italico: f.italic, arquivo: rel });
   }
 
   // documento

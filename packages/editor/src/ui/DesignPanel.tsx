@@ -9,6 +9,7 @@ import {
   findVariable, allCollections, clone, detachPatch, scalePath, acceptsStrokeSides, RUN_ATTRS, clearRunAttr,
   type StrokeSides, type AutoLayout, type BlendMode, type BooleanOp, type ContainerNode, type Effect, type Paint, type SceneNode, type ShapeNode, type Stroke, type TextNode, type TextStyle, type SizingMode,
 } from '@zaliel/core';
+import { FeatureSection } from './Features';
 import { useEditor } from './hooks';
 import { Check, IconBtn, NumberField, Section, Seg, Select, common, MIXED, type Maybe } from './controls';
 import { PaintPicker, paintCss } from './ColorPicker';
@@ -154,6 +155,7 @@ function NodeSections({ nodes }: { nodes: SceneNode[] }) {
         {variantSet && <div className="label" style={{ marginTop: 2 }}>Variante de “{variantSet.name}”</div>}
       </div>
 
+      <FeatureSection />
       {nodes.length > 1 && <BooleanBar />}
       {single?.type === 'instance' && <InstanceSection inst={single} />}
       {single?.type === 'instance' && <InstanceSlotsSection inst={single} />}

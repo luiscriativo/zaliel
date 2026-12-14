@@ -12,6 +12,7 @@ próprio projeto (por exemplo `public/zaliel` de um app React) e sobe junto com 
   cores com o nome da variável ou do estilo, o componente de onde a camada veio e o **CSS**.
 - Com uma camada escolhida, passar o mouse sobre outra para ver a **distância** entre elas.
 - Clicar em qualquer valor para copiar; baixar a camada em PNG (1×, 2×) ou SVG.
+- Escolher uma **funcionalidade** (no topo, quando o arquivo tem alguma, com busca por nome ou código): a lista passa a mostrar só as telas e os componentes dela, de todas as páginas, e no canvas o resto fica apagado. Ficam à vista as em andamento e as entregues mais recentes; as arquivadas ficam num canto, no fim do seletor. Nas entregues, as telas que mudaram depois da entrega aparecem marcadas.
 - **Baixar o arquivo .zal** (botão no topo) para abrir no Zaliel do próprio computador. O arquivo é
   remontado no navegador com as imagens de volta dentro dele; vêm só as páginas publicadas, sem o
   histórico de versões nem os comentários.
@@ -26,6 +27,8 @@ Tudo vai depois do `#`, então funciona em qualquer servidor de arquivos:
 ```
 http://servidor/zaliel/#arquivo=loja-exemplo&pagina=<id>&tela=<id>&camada=<id>
 ```
+
+Com `&funcionalidade=<id>` o visualizador abre já mostrando só o que é daquela funcionalidade — é o link para colar no card. Sem `pagina=`, ele abre na primeira página que tem algo dela.
 
 Os ids são os das camadas no `.zal`: renomear ou mover uma tela não quebra o link; apagar e
 recriar, sim. Mantenha o mesmo **nome no link** (`arquivo=`) ao publicar de novo.
@@ -51,9 +54,9 @@ Vários arquivos podem ir para a mesma pasta: o visualizador mostra um seletor d
 |---|---|
 | `index.html`, `app/` | o visualizador (trocado a cada publicação, sempre a versão de quem publicou) |
 | `zaliel.json` | a lista dos arquivos publicados |
-| `arquivos/<id>.json` | cada documento, sem histórico de versões, comentários e imagens |
+| `arquivos/<id>.json` | cada documento, sem histórico de versões, comentários e imagens (as funcionalidades vão só com as telas das páginas publicadas) |
 | `imagens/` | as imagens, com o nome do próprio conteúdo (as iguais não repetem e o Git não cresce à toa) |
-| `fontes/` | as fontes usadas nos textos, copiadas do computador de quem publica (a Inter já vem no visualizador) |
+| `fontes/` | as fontes usadas nos textos, copiadas do computador de quem publica (a Inter já vem no visualizador). Uma fonte que já está na pasta continua a mesma ao publicar de outro computador, mesmo que lá ela não esteja instalada ou seja de outra versão — o visualizador desenha igual não importa quem publicou |
 
 Imagens e fontes que nenhum arquivo usa mais são apagadas a cada publicação. Para tirar um arquivo
 do visualizador, apague a entrada dele em `zaliel.json` e publique qualquer arquivo de novo.

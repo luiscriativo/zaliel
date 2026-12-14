@@ -1,15 +1,17 @@
 // Links do visualizador: tudo vai depois do "#", então funciona em qualquer servidor de arquivos
 // (o servidor nunca vê essa parte) e o endereço continua o mesmo da pasta publicada.
 //   …/zaliel/#arquivo=loja-exemplo&pagina=<id>&tela=<id>&camada=<id>
+// Com &funcionalidade=<id>, abre mostrando só as telas e os componentes daquela funcionalidade.
 
 export interface LinkState {
   arquivo?: string;
   pagina?: string;
   tela?: string;
   camada?: string;
+  funcionalidade?: string;
 }
 
-const KEYS: (keyof LinkState)[] = ['arquivo', 'pagina', 'tela', 'camada'];
+const KEYS: (keyof LinkState)[] = ['arquivo', 'pagina', 'tela', 'camada', 'funcionalidade'];
 
 export function readLink(hash = location.hash): LinkState {
   const q = new URLSearchParams(hash.replace(/^#/, ''));

@@ -72,6 +72,22 @@ describe('publicação no visualizador', () => {
     expect((await readdir(path.join(out, 'imagens'))).length).toBe(1);
   });
 
+  it('funcionalidades vão só com as telas das páginas publicadas', async () => {
+    const out = path.join(tmp, 'z');
+    const features = [
+      { id: 'fa', name: 'Lista de produtos', color: '#7f77dd', nodes: ['f1', 'f2', 'sumiu'] },
+      { id: 'fb', name: 'Só rascunho', color: '#1d9e75', nodes: ['f2'] },
+      { id: 'fc', name: 'Antiga', color: '#d85a30', nodes: ['f1'], status: 'archived', archivedAt: 3 },
+    ];
+    await publish({ folder: out, viewerDir: viewer, docText: JSON.stringify(doc({ features })), id: 'a', pages: ['p1'], fontDirs: [] });
+    const saved = JSON.parse(await readFile(path.join(out, 'arquivos', 'a.json'), 'utf8'));
+    // as arquivadas também vão (o visualizador as deixa num canto)
+    expect(saved.features).toEqual([
+      { id: 'fa', name: 'Lista de produtos', color: '#7f77dd', nodes: ['f1'] },
+      { id: 'fc', name: 'Antiga', color: '#d85a30', nodes: ['f1'], status: 'archived', archivedAt: 3 },
+    ]);
+  });
+
   it('vários arquivos na mesma pasta; publicar de novo troca a entrada', async () => {
     const out = path.join(tmp, 'z');
     await publish({ folder: out, viewerDir: viewer, docText: JSON.stringify(doc()), id: 'um', fontDirs: [] });
@@ -94,6 +110,33 @@ describe('publicação no visualizador', () => {
     expect(fontNeeds(d).needs.map((n) => `${n.family} ${n.weight}`)).toEqual(['Inter 400', 'Fonte Inexistente 600', 'Fonte Inexistente 700']);
     const r = await publish({ folder: path.join(tmp, 'z'), viewerDir: viewer, docText: JSON.stringify(d), fontDirs: [] });
     expect(r.missingFonts).toEqual(['Fonte Inexistente']);
+  });
+
+  it('fonte que não está neste computador, mas já foi publicada, continua na pasta', async () => {
+    const out = path.join(tmp, 'z');
+    const d = doc();
+    (d.pages[0].children[0].children as unknown[]).push({ id: 't2', type: 'text', name: 'T', x: 0, y: 0, width: 1, height: 1, text: 'a', style: { family: 'Consolas', weight: 700, size: 12 }, autoResize: 'width' });
+    // primeira publicação, como se viesse de um computador que tem a Consolas
+    await publish({ folder: out, viewerDir: viewer, docText: JSON.stringify(d), id: 'a', fontDirs: [] });
+    await mkdir(path.join(out, 'fontes'), { recursive: true });
+    await writeFile(path.join(out, 'fontes', 'consolas-700.ttf'), 'fonte');
+    const m = JSON.parse(await readFile(path.join(out, 'zaliel.json'), 'utf8'));
+    m.arquivos[0].fontes = [{ familia: 'Consolas', peso: 700, italico: false, arquivo: 'fontes/consolas-700.ttf' }];
+    m.arquivos[0].fontesFaltando = [];
+    await writeFile(path.join(out, 'zaliel.json'), JSON.stringify(m));
+
+    // publicar de novo num computador sem a Consolas
+    const r = await publish({ folder: out, viewerDir: viewer, docText: JSON.stringify(d), id: 'a', fontDirs: [] });
+    expect(r.missingFonts).toEqual([]);
+    expect(r.fonts).toEqual(['Consolas']);
+    expect(await readFile(path.join(out, 'fontes', 'consolas-700.ttf'), 'utf8')).toBe('fonte');
+    const again = JSON.parse(await readFile(path.join(out, 'zaliel.json'), 'utf8'));
+    expect(again.arquivos[0].fontes).toEqual([{ familia: 'Consolas', peso: 700, italico: false, arquivo: 'fontes/consolas-700.ttf' }]);
+
+    // o arquivo publicado sumiu da pasta: aí sim a fonte fica faltando
+    await rm(path.join(out, 'fontes', 'consolas-700.ttf'));
+    const r2 = await publish({ folder: out, viewerDir: viewer, docText: JSON.stringify(d), id: 'a', fontDirs: [] });
+    expect(r2.missingFonts).toEqual(['Consolas']);
   });
 
   it('links e nomes', () => {

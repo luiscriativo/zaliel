@@ -24,6 +24,9 @@ const OVERVIEW = `# Zaliel — how the document works
 - "ref": give any created layer a ref ("card1") and use it later in the same batch_design call (parent: "card1", ids: ["card1"]). Refs are returned with their real ids.
 - Everything one batch_design call does is ONE undo step, and if any operation fails nothing is applied (fix the error and send again).
 
+# Features
+A feature is a named, colored group of screens and components delivered together (one card / user story). When the task is a feature, mark what you built or changed with the features tool: features {action:"create", name, nodes:[frame and component ids]} (or "add" to an existing one). Marked screens show a small colored dot before their name on the canvas while the feature is active, and the dev viewer can open only that feature. When the work is done, "deliver" it (keeps it for reference and flags screens changed afterwards); "archive" what is old.
+
 # Quality loop (mandatory)
 After building or changing a screen: get_screenshot of the frame (look at it carefully) and inspect_layout. Fix clipped/overflowing text, overlaps, low contrast, inconsistent spacing, misalignment. Only then continue.`;
 

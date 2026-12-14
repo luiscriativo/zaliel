@@ -2,7 +2,7 @@
 // Só leitura: nada aqui grava no documento.
 import CanvasKitInit, { type CanvasKit } from 'canvaskit-wasm';
 import { FontRegistry, Renderer } from '@zaliel/renderer';
-import { exportSvg, type ZalDocument, type Rect, type Point } from '@zaliel/core';
+import { exportSvg, featureGroups, featureHealth, statusOf, type DocFeature, type ZalDocument, type Rect, type Point } from '@zaliel/core';
 import { ViewerDoc, type Entry } from './doc';
 import { readLink, writeLink, linkFor, type LinkState } from './link';
 import { drawOverlay } from './overlay';
@@ -59,6 +59,10 @@ export class Viewer {
   file: ManifestFile | null = null;
   doc: ViewerDoc | null = null;
   pageId = '';
+  /** Funcionalidade escolhida: a lista e o canvas mostram só o que é dela. */
+  feature: string | null = null;
+  /** Telas que mudaram depois da entrega, por funcionalidade (calculado com o arquivo como veio, antes do layout). */
+  featureChanged = new Map<string, Set<string>>();
   selection: string | null = null;
   hover: string | null = null;
   viewport: Viewport = { zoom: 1, x: 0, y: 0 };
@@ -190,9 +194,12 @@ export class Viewer {
       this.renderer.invalidate();
       this.renderer.text.clear();
       this.file = file;
+      // antes do layout do visualizador (que pode mexer em medidas): o conteúdo como foi publicado
+      this.featureChanged = new Map((doc.features ?? []).map((f) => [f.id, new Set(featureHealth(doc, f).changed)]));
       this.doc = new ViewerDoc(doc, this.ck, this.renderer.text.measure);
       this.selection = null;
       this.hover = null;
+      this.feature = null;
       const pageId = link?.pagina && doc.pages.some((p) => p.id === link.pagina) ? link.pagina : doc.pages[0].id;
       this.showPage(pageId, false);
       void this.loadImages();
@@ -275,8 +282,56 @@ export class Viewer {
     this.emit();
   }
 
+  // ── Funcionalidades ────────────────────────────────────────────────────────
+
+  /** Funcionalidades do arquivo que têm alguma tela ou componente publicado. */
+  get features(): DocFeature[] {
+    const doc = this.doc?.doc;
+    return doc ? (doc.features ?? []).filter((f) => featureGroups(doc, f).length > 0) : [];
+  }
+
+  /** Por status, as mais recentes primeiro (entrega ou arquivamento); em andamento, na ordem do arquivo. */
+  featuresBy(status: 'active' | 'delivered' | 'archived'): DocFeature[] {
+    const list = this.features.filter((f) => statusOf(f) === status);
+    const when = (f: DocFeature) => (status === 'archived' ? f.archivedAt : f.deliveredAt) ?? 0;
+    return status === 'active' ? list : list.sort((a, b) => when(b) - when(a));
+  }
+
+  get activeFeature(): DocFeature | undefined {
+    return this.feature ? this.features.find((f) => f.id === this.feature) : undefined;
+  }
+
+  /** Escolhe a funcionalidade (ou nenhuma) e mostra as telas dela. */
+  setFeature(id: string | null): void {
+    this.feature = id && this.features.some((f) => f.id === id) ? id : null;
+    this.selection = null;
+    const f = this.activeFeature;
+    if (f && this.doc) {
+      const groups = featureGroups(this.doc.doc, f);
+      // se nada dela está nesta página, vai para a primeira página que tem
+      if (!groups.some((g) => g.page.id === this.pageId)) return this.showPage(groups[0].page.id);
+    }
+    this.fitAll();
+    this.syncLink();
+    this.invalidate();
+    this.emit();
+  }
+
+  /** Vai até uma tela de qualquer página (as da funcionalidade podem estar em várias). */
+  goTo(pageId: string, id: string): void {
+    if (pageId !== this.pageId) this.showPage(pageId, false);
+    this.select(id, true);
+  }
+
   private applyLink(l: LinkState): void {
     if (!this.doc) return;
+    this.feature = l.funcionalidade && this.features.some((f) => f.id === l.funcionalidade) ? l.funcionalidade : null;
+    if (l.funcionalidade && !this.feature) this.toast('info', 'A funcionalidade do link não existe mais nesta versão publicada.');
+    // link só com a funcionalidade: abre na primeira página que tem algo dela
+    if (this.activeFeature && !l.pagina) {
+      const first = featureGroups(this.doc.doc, this.activeFeature)[0];
+      if (first && first.page.id !== this.pageId) this.showPage(first.page.id, false);
+    }
     if (l.pagina && l.pagina !== this.pageId && this.doc.page(l.pagina)) this.showPage(l.pagina, false);
     const map = this.entries();
     const target = (l.camada && map.get(l.camada)) || (l.tela && map.get(l.tela));
@@ -285,6 +340,7 @@ export class Viewer {
       const screen = map.get(target.screen) ?? target;
       this.zoomTo(screen.bounds);
     } else if (l.tela || l.camada) this.toast('info', 'A tela do link não existe mais nesta versão publicada.');
+    else if (this.activeFeature) this.fitAll();
     this.syncLink();
     this.emit();
   }
@@ -297,7 +353,7 @@ export class Viewer {
 
   state(id = this.selection): LinkState {
     const e = this.entry(id);
-    return { arquivo: this.file?.id, pagina: this.pageId, tela: e?.screen, camada: e && e.id !== e.screen ? e.id : undefined };
+    return { arquivo: this.file?.id, pagina: this.pageId, tela: e?.screen, camada: e && e.id !== e.screen ? e.id : undefined, funcionalidade: this.activeFeature?.id };
   }
 
   linkFor(id = this.selection): string {
@@ -358,7 +414,11 @@ export class Viewer {
   pendingFit: Rect | null = null;
 
   fitAll(): void {
-    const list = [...this.entries().values()].filter((e) => !e.parent);
+    let list = [...this.entries().values()].filter((e) => !e.parent);
+    // com uma funcionalidade escolhida, enquadra só as telas dela (se houver alguma nesta página)
+    const f = this.activeFeature;
+    const mine = f ? list.filter((e) => f.nodes.includes(e.id)) : [];
+    if (mine.length) list = mine;
     if (!list.length) return this.setViewport({ zoom: 1, x: 40, y: 40 });
     const x0 = Math.min(...list.map((e) => e.bounds.x)), y0 = Math.min(...list.map((e) => e.bounds.y));
     const x1 = Math.max(...list.map((e) => e.bounds.x + e.bounds.width)), y1 = Math.max(...list.map((e) => e.bounds.y + e.bounds.height));

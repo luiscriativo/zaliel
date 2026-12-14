@@ -27,6 +27,12 @@ import {
   type VariableValue,
   type Paint,
   type DocComment,
+  type DocFeature,
+  featureCounts,
+  featureGroups,
+  featureHealth,
+  matchFeature,
+  statusOf,
 } from '@zaliel/core';
 import type { Editor } from '../editor';
 import { loadIconShapes } from '../engine/icons';
@@ -938,6 +944,7 @@ export function createAutomation(ed: Editor) {
             topLevel: ed.page.children.slice(0, 300).map((n) => ({ id: n.id, name: n.name, type: n.type, x: Math.round(n.x), y: Math.round(n.y), width: Math.round(n.width), height: Math.round(n.height) })),
           },
           selection: ed.selectedNodes().map((n) => ({ id: n.id, name: n.name, type: n.type })),
+          features: { active: ed.activeFeatures.map((f) => ({ id: f.id, name: f.name, color: f.color, ...featureCounts(ed.doc, f) })), delivered: ed.features.filter((f) => statusOf(f) === 'delivered').length, archived: ed.features.filter((f) => statusOf(f) === 'archived').length },
           components: { count: idx.components().length, sets: idx.componentSets().map((s) => s.name), standalone: idx.components().filter((c) => !ed.setFor(c.id)).slice(0, 80).map((c) => c.name), libraries: ed.doc.libraries.map((l) => l.name) },
           styles: allStyles(ed.doc).map((s) => ({ name: s.name, type: s.type })),
           variables: ed.doc.variables.map((c) => ({ collection: c.name, modes: c.modes.map((m) => m.name), count: c.variables.length })),
@@ -1289,6 +1296,81 @@ ${NODE_HELP}`,
           return { ok: true };
         }
         throw new SpecError('action: list, add, reply ou resolve');
+      },
+    },
+    {
+      name: 'features',
+      title: 'Features',
+      description: 'Features: named, colored groups of screens and components delivered together (one card / user story), with a lifecycle: active → delivered → archived. Only active features mark screens on the canvas; delivering stores a fingerprint of each screen so later changes are flagged; only archived features can be deleted (deleting removes the marking, never the screens). Actions: list {status?: active|delivered|archived|all (default all), query?}; create {name, color?, code?, nodes?: [ids]}; update {id, name?, color?, code?}; add {id, nodes}; remove {id, nodes}; deliver {id}; archive {id}; reopen {id}; delete {id} (archived only); focus {id?} (dims everything else on the canvas; no id clears it). "id" accepts the feature id, its name or its code. Only top-level frames, components and component sets can be marked; an inner layer counts as its screen. After building the screens of a task, mark them so PO and devs can find what belongs to it.',
+      inputSchema: obj({ action: str('Action', { enum: ['list', 'create', 'update', 'add', 'remove', 'deliver', 'archive', 'reopen', 'delete', 'focus'] }), id: str('Feature id, name or code'), name: str('Feature name'), color: str('Color (#rrggbb)'), code: str('Free code to find it (e.g. the card number)'), status: str('Filter for list', { enum: ['active', 'delivered', 'archived', 'all'] }), query: str('Search by name or code (list)'), nodes: arr(str('Layer id'), 'Layer ids') }, ['action']),
+      run: async (a) => {
+        needDoc();
+        const action = String(a.action);
+        const view = (f: DocFeature) => {
+          const health = featureHealth(ed.doc, f);
+          return {
+            id: f.id, name: f.name, color: f.color, status: statusOf(f), ...(f.code ? { code: f.code } : {}), ...featureCounts(ed.doc, f),
+            items: featureGroups(ed.doc, f).flatMap((g) => [...g.screens, ...g.components].map((n) => ({ id: n.id, name: n.name, type: n.type, page: g.page.name, ...(health.changed.includes(n.id) ? { changedSinceDelivery: true } : {}) }))),
+            ...(health.missing.length ? { deletedScreens: health.missing } : {}),
+          };
+        };
+        if (action === 'list') {
+          const status = String(a.status ?? 'all');
+          return ed.features.filter((f) => (status === 'all' || statusOf(f) === status) && matchFeature(f, String(a.query ?? ''))).map(view);
+        }
+        const find = () => {
+          const key = String(a.id ?? '');
+          const low = key.toLowerCase();
+          const f = ed.features.find((x) => x.id === key) ?? ed.features.find((x) => x.name.toLowerCase() === low) ?? ed.features.find((x) => !!x.code && x.code.toLowerCase() === low);
+          if (!f) throw new SpecError(`funcionalidade não encontrada: "${key}" (use action "list")`);
+          return f;
+        };
+        const color = () => {
+          if (a.color === undefined) return undefined;
+          const c = String(a.color).toLowerCase();
+          if (!/^#[0-9a-f]{6}$/.test(c)) throw new SpecError('color: use #rrggbb');
+          return c;
+        };
+        const targets = () => {
+          const ctx = new BuildContext(ed);
+          const ids = ((a.nodes as string[] | undefined) ?? []).map((id) => ctx.id(String(id))!);
+          const out = ed.featureTargets(ids);
+          if (ids.length && !out.length) throw new SpecError('nodes: só telas (frames do topo), componentes e conjuntos de variantes podem ser marcados');
+          return out;
+        };
+        if (action === 'create') {
+          if (!a.name) throw new SpecError('informe "name"');
+          const c = color();
+          const id = ed.addFeature(String(a.name), targets());
+          if (!id) throw new SpecError('não foi possível criar a funcionalidade');
+          if (c) ed.setFeatureColor(id, c);
+          if (a.code !== undefined) ed.setFeatureCode(id, String(a.code));
+          return view(ed.features.find((f) => f.id === id)!);
+        }
+        if (action === 'focus') {
+          const id = a.id ? find().id : null;
+          if (ed.featureFocus !== id) ed.focusFeature(id ?? ed.featureFocus);
+          return { ok: true, focus: ed.featureFocus };
+        }
+        const f = find();
+        if (action === 'update') {
+          const c = color();
+          if (a.name) ed.renameFeature(f.id, String(a.name));
+          if (c) ed.setFeatureColor(f.id, c);
+          if (a.code !== undefined) ed.setFeatureCode(f.id, String(a.code));
+        } else if (action === 'add') {
+          if (statusOf(f) !== 'active') throw new SpecError('só dá para marcar telas numa funcionalidade em andamento (use "reopen" antes)');
+          ed.addToFeature(f.id, targets());
+        } else if (action === 'remove') ed.removeFromFeature(f.id, targets());
+        else if (action === 'deliver') ed.deliverFeature(f.id);
+        else if (action === 'archive') ed.archiveFeature(f.id);
+        else if (action === 'reopen') ed.reopenFeature(f.id);
+        else if (action === 'delete') {
+          if (statusOf(f) !== 'archived') throw new SpecError('só funcionalidades arquivadas podem ser apagadas (use "archive" antes)');
+          ed.deleteFeature(f.id);
+          return { ok: true };
+        } else throw new SpecError('action: list, create, update, add, remove, deliver, archive, reopen, delete ou focus');
+        return view(ed.features.find((x) => x.id === f.id)!);
       },
     },
   ];

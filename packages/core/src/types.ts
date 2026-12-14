@@ -526,6 +526,40 @@ export interface ZalDocument {
   versions?: DocVersion[];
   /** Pendências para resolver depois (o que a importação não trouxe igual, fontes que faltam…). */
   issues?: DocIssue[];
+  /** Funcionalidades: grupos de telas e componentes que são entregues juntos. */
+  features?: DocFeature[];
+}
+
+/**
+ * Funcionalidade (um card, uma história): as telas e os componentes que fazem parte dela.
+ * A mesma tela pode estar em várias. A cor marca as telas no canvas e no visualizador.
+ */
+export interface DocFeature {
+  id: string;
+  name: string;
+  color: Hex;
+  /** Ids das telas, componentes e conjuntos de variantes (do topo de uma página). */
+  nodes: string[];
+  /** Em andamento (padrão), entregue ou arquivada. Só as em andamento marcam as telas no canvas. */
+  status?: FeatureStatus;
+  /** Código livre para achar a funcionalidade (ex.: o número do card). Sem ligação com outro sistema. */
+  code?: string;
+  /**
+   * O que se sabe de cada tela, por id: o nome (para dizer qual era, se ela for apagada) e, depois
+   * da entrega, a impressão digital do conteúdo (para avisar quando ela muda).
+   */
+  items?: Record<string, FeatureItem>;
+  createdAt?: number;
+  deliveredAt?: number;
+  archivedAt?: number;
+}
+
+export type FeatureStatus = 'active' | 'delivered' | 'archived';
+
+export interface FeatureItem {
+  name: string;
+  /** Impressão digital do conteúdo na entrega (sem a posição no canvas). */
+  hash?: string;
 }
 
 /**

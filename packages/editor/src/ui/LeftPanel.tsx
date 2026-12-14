@@ -1,15 +1,17 @@
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type MutableRefObject } from 'react';
 import {
   ChevronRight, ChevronDown, Eye, EyeOff, Lock, LockOpen, Plus, Frame, Square, Circle, Minus, Triangle, Star, Type, Spline, Component, Diamond, Group, Image as ImageIcon, Rows3, Columns3,
-  Library, ListTodo, RefreshCw, SquareSquare, Trash2, Search, FolderOpen, Layers2, SquaresUnite, SquaresSubtract, SquaresIntersect, SquaresExclude, SquareDashed,
+  Library, ListTodo, Flag, Copy, MousePointer2, RefreshCw, SquareSquare, Trash2, Search, FolderOpen, Layers2, SquaresUnite, SquaresSubtract, SquaresIntersect, SquaresExclude, SquareDashed,
 } from 'lucide-react';
 import type { ContainerNode, SceneNode } from '@zaliel/core';
 import type { Editor } from '../editor';
 import { useEditor } from './hooks';
 import { Menu, type MenuEntry } from './Menu';
+import { SUB_COMPONENT, SUB_FLIP, SUB_ORDER, SUB_SHAPE } from './menuGroups';
 import { IconBtn } from './controls';
 import { CommentsPanel } from './Comments';
 import { IssuesPanel } from './Issues';
+import { FeaturesPanel, withFeatureMenu } from './Features';
 
 export function LeftPanel() {
   const ed = useEditor('ui', 'doc');
@@ -26,6 +28,9 @@ export function LeftPanel() {
         <button className={tab === 'layers' ? 'on' : ''} onClick={() => setTab('layers')}>Camadas</button>
         <button className={tab === 'assets' ? 'on' : ''} onClick={() => setTab('assets')}>Recursos</button>
         <button className={tab === 'comments' ? 'on' : ''} onClick={() => setTab('comments')}>Comentários{open ? <span className="count">{open}</span> : null}</button>
+        <button className={`icon-tab ${tab === 'features' ? 'on' : ''}`} onClick={() => setTab('features')} data-tip="Funcionalidades" aria-label="Funcionalidades">
+          <Flag size={13} />
+        </button>
       </div>
       {issues > 0 && tab !== 'issues' && (
         <button className="issues-banner" onClick={() => setTab('issues')} title="O que ficou para resolver depois (fontes que faltam, o que a importação não trouxe igual)">
@@ -41,6 +46,8 @@ export function LeftPanel() {
         <Assets />
       ) : tab === 'issues' ? (
         <IssuesPanel />
+      ) : tab === 'features' ? (
+        <FeaturesPanel />
       ) : (
         <CommentsPanel />
       )}
@@ -332,7 +339,7 @@ function Layers() {
           />
         );
       })}
-      {menu && <Menu x={menu.x} y={menu.y} onClose={() => setMenu(null)} items={LAYER_MENU} contextual />}
+      {menu && <Menu x={menu.x} y={menu.y} onClose={() => setMenu(null)} items={withFeatureMenu(LAYER_MENU, ed)} contextual />}
     </div>
   );
 }
@@ -444,16 +451,26 @@ const LayerRow = memo(function LayerRow({ n, depth, isSel, inSel, open, renaming
 });
 
 /** Menu do botão direito numa camada (os itens que não valem para a seleção somem). */
+/**
+ * Menu do botão direito numa camada. No primeiro nível fica o que se usa a toda hora; o resto
+ * vai em submenus por assunto. Um submenu que não vale para a seleção some, e o que sobrar com
+ * um item só vira esse item (ver `contextualItems` no Menu).
+ */
 export const LAYER_MENU: MenuEntry[] = [
-  'edit.copy', 'edit.paste', 'edit.copyPng', 'edit.copySvg', 'edit.copyViewerLink', 'edit.duplicate', 'edit.delete', '-',
-  'obj.rename', 'obj.selectParent', 'obj.selectChildren', '-',
-  'obj.front', 'obj.forward', 'obj.backward', 'obj.back', '-',
-  'obj.group', 'obj.ungroup', 'obj.frame', '-',
-  'obj.autolayout', 'obj.removeAutolayout', '-',
-  'obj.component', 'obj.variants', 'obj.addVariant', 'obj.slot', 'obj.detach', 'obj.main', '-',
-  'obj.union', 'obj.subtract', 'obj.intersect', 'obj.exclude', 'obj.flatten', 'obj.editPoints', 'obj.mask', 'obj.textOnPath', '-',
-  'obj.flipH', 'obj.flipV', '-',
-  'obj.hide', 'obj.lock', '-',
+  'edit.copy', 'edit.paste', 'edit.duplicate', 'edit.delete',
+  { label: 'Copiar como', icon: <Copy size={14} />, submenu: ['edit.copyPng', 'edit.copySvg', 'edit.copyViewerLink'] },
+  '-',
+  'obj.rename',
+  { label: 'Selecionar', icon: <MousePointer2 size={14} />, submenu: ['obj.selectParent', 'obj.selectChildren'] },
+  SUB_ORDER,
+  '-',
+  'obj.group', 'obj.ungroup', 'obj.frame', 'obj.autolayout', 'obj.removeAutolayout',
+  SUB_COMPONENT,
+  SUB_SHAPE,
+  SUB_FLIP,
+  '-',
+  'obj.hide', 'obj.lock',
+  '-',
   'view.selection', 'file.exportPng',
 ];
 

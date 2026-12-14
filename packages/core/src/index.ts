@@ -17,4 +17,5 @@ export * from './prototype';
 export * from './pdf';
 export * from './versions';
 export * from './issues';
+export * from './features';
 export * from './import';
