@@ -61,6 +61,8 @@ export class Viewer {
   pageId = '';
   /** Funcionalidade escolhida: a lista e o canvas mostram só o que é dela. */
   feature: string | null = null;
+  /** Aba do painel da esquerda: as telas da página ou as funcionalidades (como no app). */
+  leftTab: 'screens' | 'features' = 'screens';
   /** Telas que mudaram depois da entrega, por funcionalidade (calculado com o arquivo como veio, antes do layout). */
   featureChanged = new Map<string, Set<string>>();
   selection: string | null = null;
@@ -302,8 +304,14 @@ export class Viewer {
   }
 
   /** Escolhe a funcionalidade (ou nenhuma) e mostra as telas dela. */
+  setLeftTab(tab: 'screens' | 'features'): void {
+    this.leftTab = tab;
+    this.emit();
+  }
+
   setFeature(id: string | null): void {
     this.feature = id && this.features.some((f) => f.id === id) ? id : null;
+    if (this.feature) this.leftTab = 'features';
     this.selection = null;
     const f = this.activeFeature;
     if (f && this.doc) {
@@ -326,6 +334,7 @@ export class Viewer {
   private applyLink(l: LinkState): void {
     if (!this.doc) return;
     this.feature = l.funcionalidade && this.features.some((f) => f.id === l.funcionalidade) ? l.funcionalidade : null;
+    if (this.feature) this.leftTab = 'features';
     if (l.funcionalidade && !this.feature) this.toast('info', 'A funcionalidade do link não existe mais nesta versão publicada.');
     // link só com a funcionalidade: abre na primeira página que tem algo dela
     if (this.activeFeature && !l.pagina) {
