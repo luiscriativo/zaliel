@@ -47,6 +47,12 @@ import {
   figToDocument,
   issuesFromImport,
   replaceFontOps,
+  canBeInFeature,
+  featureGroups,
+  featureHashes,
+  featureItemsFor,
+  nextFeatureColor,
+  statusOf,
   penToDocument,
   penDependencies,
   createVersion,
@@ -67,6 +73,8 @@ import {
   type DocVersion,
   type DocComment,
   type DocIssue,
+  type DocFeature,
+  type FeatureStatus,
   type ImportProgress,
   type ImportResult,
   type ContainerNode,
@@ -276,7 +284,14 @@ export class Editor {
   showComments = true;
   showResolved = false;
   /** Aba do painel da esquerda. */
-  leftTab: 'layers' | 'assets' | 'comments' | 'issues' = 'layers';
+  leftTab: 'layers' | 'assets' | 'comments' | 'issues' | 'features' = 'layers';
+  /** Funcionalidade em foco: o que não faz parte dela fica apagado no canvas. */
+  featureFocus: string | null = null;
+  /** Filtro da aba Funcionalidades: o status mostrado e a busca. */
+  featureFilter: FeatureStatus = 'active';
+  featureQuery = '';
+  /** Funcionalidade com o nome em edição na aba. */
+  featureRenaming: string | null = null;
   private listeners = new Map<Channel, Set<() => void>>();
   private versions: Record<Channel, number> = { doc: 0, selection: 0, view: 0, ui: 0, tool: 0 };
   private resolved = new Map<string, SceneNode>();
@@ -370,7 +385,7 @@ export class Editor {
     const tops = new Set<string>();
     for (const op of ops) {
       // nome do arquivo, comentários, pendências e metadados não mudam o desenho
-      if (op.op === 'doc' && (op.key === 'comments' || op.key === 'name' || op.key === 'meta' || op.key === 'issues')) continue;
+      if (op.op === 'doc' && (op.key === 'comments' || op.key === 'name' || op.key === 'meta' || op.key === 'issues' || op.key === 'features')) continue;
       if (op.op === 'doc' || op.op === 'asset' || op.op === 'remove' || op.op === 'move') return r.invalidate();
       const id = op.op === 'insert' ? op.parent : op.id;
       if (this.model.index.page(id)) continue; // fundo, guias e telas novas não estão em imagem
@@ -1372,6 +1387,194 @@ export class Editor {
     const b = this.selectionBounds();
     if (b) this.fitRect(b, 1.5, 160);
     return i;
+  }
+
+  // ── Funcionalidades ────────────────────────────────────────────────────────
+
+  get features(): DocFeature[] {
+    return this.doc.features ?? [];
+  }
+
+  /** A funcionalidade em foco, se ela for deste arquivo. */
+  get focusedFeature(): DocFeature | undefined {
+    return this.featureFocus ? this.features.find((f) => f.id === this.featureFocus) : undefined;
+  }
+
+  private setFeatures(label: string, list: DocFeature[], merge?: string): boolean {
+    return this.run(label, [{ op: 'doc', key: 'features', value: list.length ? list : undefined }], { merge });
+  }
+
+  /**
+   * O que da seleção pode entrar numa funcionalidade: telas, componentes e conjuntos de variantes
+   * do topo da página. Uma camada de dentro vale pela tela em que está.
+   */
+  featureTargets(ids: string[] = this.selection): string[] {
+    const out: string[] = [];
+    for (const raw of ids) {
+      const id = raw.split('/')[0];
+      const chain = [this.model.index.get(id), ...this.model.index.ancestors(id)];
+      const top = chain[chain.length - 1];
+      if (top && canBeInFeature(top, !!this.model.index.page(this.model.index.parentId(top.id) ?? '')) && !out.includes(top.id)) out.push(top.id);
+    }
+    return out;
+  }
+
+  /** Funcionalidades de que todas as telas dadas fazem parte. */
+  featuresOfAll(ids: string[]): DocFeature[] {
+    return ids.length ? this.features.filter((f) => ids.every((id) => f.nodes.includes(id))) : [];
+  }
+
+  /** As em andamento: só elas marcam as telas no canvas e aparecem no menu "Marcar como parte de". */
+  get activeFeatures(): DocFeature[] {
+    return this.features.filter((f) => statusOf(f) === 'active');
+  }
+
+  private updateFeature(id: string, label: string, fn: (f: DocFeature) => DocFeature, merge?: string): boolean {
+    if (!this.features.some((f) => f.id === id)) return false;
+    return this.setFeatures(label, this.features.map((f) => (f.id === id ? fn(f) : f)), merge);
+  }
+
+  /**
+   * Entrega: guarda a impressão digital de cada tela (para avisar se ela mudar depois) e tira as
+   * telas do canvas. Continua no visualizador, para consulta.
+   */
+  deliverFeature(id: string): void {
+    const ok = this.updateFeature(id, 'Entregar funcionalidade', (f) => {
+      const { archivedAt: _a, ...rest } = f;
+      return { ...rest, status: 'delivered', deliveredAt: Date.now(), items: featureHashes(this.doc, f) };
+    });
+    if (ok) this.toast('success', 'Funcionalidade entregue.', { detail: 'As telas não ficam mais marcadas no canvas. Ela continua no filtro "Entregues".' });
+  }
+
+  /** Arquiva: sai do canvas e da lista principal do visualizador (fica num canto, para consulta). */
+  archiveFeature(id: string): void {
+    this.updateFeature(id, 'Arquivar funcionalidade', (f) => ({ ...f, status: 'archived', archivedAt: Date.now() }));
+  }
+
+  /** Volta para em andamento (as impressões digitais da entrega são descartadas). */
+  reopenFeature(id: string): void {
+    this.updateFeature(id, 'Reabrir funcionalidade', (f) => {
+      const { deliveredAt: _d, archivedAt: _a, status: _s, ...rest } = f;
+      return { ...rest, items: featureItemsFor(this.doc, f.nodes, Object.fromEntries(Object.entries(f.items ?? {}).map(([k, v]) => [k, { name: v.name }]))) };
+    });
+  }
+
+  setFeatureCode(id: string, code: string): void {
+    const text = code.trim();
+    if ((this.features.find((f) => f.id === id)?.code ?? '') === text) return;
+    this.updateFeature(id, 'Código da funcionalidade', (f) => {
+      const { code: _c, ...rest } = f;
+      return text ? { ...rest, code: text } : rest;
+    });
+  }
+
+  /** Aceita a mudança: a tela alterada depois da entrega passa a valer como entregue assim. */
+  acceptFeatureChange(id: string, nodeId: string): void {
+    this.updateFeature(id, 'Aceitar mudança da tela', (f) => ({ ...f, items: { ...f.items, [nodeId]: featureHashes(this.doc, { nodes: [nodeId], items: f.items })[nodeId] } }));
+  }
+
+  /** Cria uma funcionalidade (já com as telas dadas) e abre a aba com ela. Devolve o id. */
+  addFeature(name?: string, nodes: string[] = []): string | null {
+    const taken = new Set(this.features.map((f) => f.name));
+    let n = this.features.length + 1;
+    let auto = `Funcionalidade ${n}`;
+    while (taken.has(auto)) auto = `Funcionalidade ${++n}`;
+    const f: DocFeature = { id: uid(), name: name?.trim() || auto, color: nextFeatureColor(this.activeFeatures), nodes: [...nodes], items: featureItemsFor(this.doc, nodes), createdAt: Date.now() };
+    if (!this.setFeatures('Nova funcionalidade', [...this.features, f])) return null;
+    this.leftTab = 'features';
+    this.featureFilter = 'active';
+    this.featureQuery = '';
+    this.emit('ui');
+    return f.id;
+  }
+
+  /** Cria uma funcionalidade com as telas dadas, põe o foco nela e deixa o nome pronto para digitar. */
+  startFeature(nodes: string[] = this.featureTargets()): void {
+    const id = this.addFeature(undefined, nodes);
+    if (!id) return;
+    this.featureFocus = id;
+    this.featureRenaming = id;
+    this.emit('ui', 'view');
+  }
+
+  renameFeature(id: string, name: string): void {
+    const text = name.trim();
+    if (!text || this.features.find((f) => f.id === id)?.name === text) return;
+    this.setFeatures('Renomear funcionalidade', this.features.map((f) => (f.id === id ? { ...f, name: text } : f)));
+  }
+
+  setFeatureColor(id: string, color: string, merge?: string): void {
+    this.setFeatures('Cor da funcionalidade', this.features.map((f) => (f.id === id ? { ...f, color } : f)), merge);
+  }
+
+  /**
+   * Apaga a marcação (as telas continuam no arquivo). Só as arquivadas podem ser apagadas: as outras
+   * precisam ser arquivadas antes. Aceita várias de uma vez. Devolve quantas foram apagadas.
+   */
+  deleteFeatures(ids: string[]): number {
+    const gone = new Set(ids.filter((id) => statusOf(this.features.find((f) => f.id === id) ?? { status: 'active' }) === 'archived'));
+    if (!gone.size) return 0;
+    if (!this.setFeatures(gone.size === 1 ? 'Apagar funcionalidade' : 'Apagar funcionalidades', this.features.filter((f) => !gone.has(f.id)))) return 0;
+    if (this.featureFocus && gone.has(this.featureFocus)) this.featureFocus = null;
+    this.emit('ui', 'view');
+    return gone.size;
+  }
+
+  deleteFeature(id: string): boolean {
+    return this.deleteFeatures([id]) === 1;
+  }
+
+  /** Põe as telas na funcionalidade. Devolve quantas entraram. */
+  addToFeature(id: string, nodes: string[] = this.featureTargets()): number {
+    const f = this.features.find((x) => x.id === id);
+    const fresh = nodes.filter((n) => !f?.nodes.includes(n));
+    if (!f || !fresh.length) return 0;
+    return this.setFeatures('Marcar como parte da funcionalidade', this.features.map((x) => (x.id === id ? { ...x, nodes: [...x.nodes, ...fresh], items: { ...x.items, ...featureItemsFor(this.doc, fresh) } } : x))) ? fresh.length : 0;
+  }
+
+  removeFromFeature(id: string, nodes: string[] = this.featureTargets()): void {
+    const f = this.features.find((x) => x.id === id);
+    if (!f || !nodes.some((n) => f.nodes.includes(n))) return;
+    this.setFeatures('Tirar da funcionalidade', this.features.map((x) => {
+      if (x.id !== id) return x;
+      const items = Object.fromEntries(Object.entries(x.items ?? {}).filter(([k]) => !nodes.includes(k)));
+      return { ...x, nodes: x.nodes.filter((n) => !nodes.includes(n)), items };
+    }));
+  }
+
+  /** Marca ou desmarca: se todas as telas já são da funcionalidade, tira; senão, põe as que faltam. */
+  toggleFeature(id: string, nodes: string[] = this.featureTargets()): void {
+    const f = this.features.find((x) => x.id === id);
+    if (!f || !nodes.length) return;
+    if (nodes.every((n) => f.nodes.includes(n))) this.removeFromFeature(id, nodes);
+    else this.addToFeature(id, nodes);
+  }
+
+  /** Liga ou desliga o foco numa funcionalidade (com o foco, o resto fica apagado no canvas). */
+  focusFeature(id: string | null): void {
+    this.featureFocus = id && this.featureFocus !== id ? id : null;
+    const f = this.focusedFeature;
+    // se nada da funcionalidade está nesta página, vai para a primeira página que tem
+    if (f) {
+      const groups = featureGroups(this.doc, f);
+      if (groups.length && !groups.some((g) => g.page.id === this.pageId)) this.setPage(groups[0].page.id);
+    }
+    this.emit('ui', 'view');
+  }
+
+  /** Vai até uma tela (troca de página, seleciona e mostra). */
+  locateNode(id: string): void {
+    if (!this.model.index.get(id)) return;
+    const page = this.model.index.pageOf(id);
+    if (page && page !== this.pageId) this.setPage(page);
+    this.select([id]);
+    const b = this.selectionBounds();
+    if (b) this.fitRect(b, 1, 120);
+  }
+
+  showFeatures(): void {
+    this.leftTab = 'features';
+    this.emit('ui');
   }
 
   /** Importação em andamento (para a janela de progresso). */

@@ -1,22 +1,54 @@
 import { useState } from 'react';
-import { MousePointer2, Hand, Frame, Square, Circle, Minus, Triangle, Star, Type, PenTool, MessageCircle } from 'lucide-react';
+import { MousePointer2, Hand, Frame, Square, Circle, Minus, Triangle, Star, Type, PenTool, MessageCircle, Download, Eye, History, ZoomIn } from 'lucide-react';
 import { useEditor, isMac } from './hooks';
 import { Menu, type MenuEntry } from './Menu';
 import type { Tool } from '../editor';
 import type { RecentFile } from '../platform';
+import { SUB_ALIGN, SUB_COMPONENT, SUB_FLIP, SUB_ORDER, SUB_SHAPE } from './menuGroups';
 
+/** Lugar do submenu "Abrir recente" no menu Arquivo (preenchido com os arquivos na hora de abrir). */
+const RECENT: MenuEntry = { heading: '__recentes__' };
+
+/**
+ * Menus da barra de cima. No primeiro nível fica o que se usa a toda hora; o que é da mesma
+ * família vai num submenu. Aqui nada some conforme a seleção (o que não vale fica apagado),
+ * para cada comando estar sempre no mesmo lugar.
+ */
 const MENUS: { label: string; items: MenuEntry[] }[] = [
-  { label: 'Arquivo', items: ['file.new', 'file.newWindow', 'file.open', 'file.importDesign', '-', 'file.save', 'file.saveAs', 'file.autoSave', 'file.saveVersion', '-', 'file.import', 'file.exportPng', 'file.exportSvg', 'file.exportPdf', 'file.exportBatch', 'file.publishViewer', '-', 'app.settings', '-', 'file.close'] },
+  {
+    label: 'Arquivo',
+    items: [
+      'file.new', 'file.newWindow', 'file.open', RECENT, 'file.importDesign', '-',
+      'file.save', 'file.saveAs', 'file.autoSave', 'file.saveVersion', '-',
+      'file.import',
+      { label: 'Exportar', icon: <Download size={14} />, submenu: ['file.exportPng', 'file.exportSvg', '-', 'file.exportPdf', 'file.exportBatch'] },
+      'file.publishViewer', '-',
+      'app.settings', '-',
+      'file.close',
+    ],
+  },
   { label: 'Editar', items: ['edit.undo', 'edit.redo', '-', 'edit.cut', 'edit.copy', 'edit.paste', 'edit.duplicate', 'edit.delete', '-', 'edit.selectAll', 'edit.find'] },
   {
     label: 'Objeto',
     items: [
-      'obj.group', 'obj.ungroup', 'obj.frame', 'obj.autolayout', '-', 'obj.component', 'obj.variants', 'obj.addVariant', 'obj.slot', 'obj.detach', 'obj.main', '-',
-      'obj.union', 'obj.subtract', 'obj.intersect', 'obj.exclude', 'obj.flatten', 'obj.editPoints', 'obj.mask', '-', 'obj.flipH', 'obj.flipV', 'obj.textOnPath', '-',
-      'obj.front', 'obj.forward', 'obj.backward', 'obj.back', '-', 'obj.alignLeft', 'obj.alignH', 'obj.alignRight', 'obj.alignTop', 'obj.alignV', 'obj.alignBottom', '-', 'obj.hide', 'obj.lock',
+      'obj.group', 'obj.ungroup', 'obj.frame', '-',
+      'obj.autolayout', 'obj.removeAutolayout', '-',
+      SUB_COMPONENT, SUB_SHAPE, '-',
+      SUB_ORDER, SUB_ALIGN, SUB_FLIP, '-',
+      'obj.rename', 'obj.hide', 'obj.lock',
     ],
   },
-  { label: 'Exibir', items: ['view.zoomIn', 'view.zoomOut', 'view.zoom100', 'view.fit', 'view.selection', '-', 'view.pixelGrid', 'view.snapping', 'view.rulers', 'view.layoutGrids', 'view.clearGuides', 'view.comments', '-', 'view.variables', '-', 'view.present'] },
+  {
+    label: 'Exibir',
+    items: [
+      { label: 'Zoom', icon: <ZoomIn size={14} />, submenu: ['view.zoomIn', 'view.zoomOut', '-', 'view.zoom100', 'view.fit', 'view.selection'] },
+      { label: 'Mostrar', icon: <Eye size={14} />, submenu: ['view.rulers', 'view.layoutGrids', 'view.pixelGrid', 'view.comments'] },
+      '-',
+      'view.snapping', 'view.clearGuides', '-',
+      'view.variables', '-',
+      'view.present',
+    ],
+  },
   { label: 'Ajuda', items: ['help.shortcuts', '-', 'help.updates', 'help.about'] },
 ];
 
@@ -46,11 +78,12 @@ export function TitleBar() {
   };
 
   const items = (i: number): MenuEntry[] => {
-    if (i !== 0 || !recent.length) return MENUS[i].items;
-    const rec: MenuEntry[] = [{ heading: 'Recentes' }, ...recent.slice(0, 6).map((r) => ({ label: r.name, run: () => ed.openPath(r.path), disabled: r.exists === false }))];
-    const list = [...MENUS[0].items];
-    list.splice(4, 0, ...rec, '-');
-    return list;
+    if (i !== 0) return MENUS[i].items;
+    // "Abrir recente" só aparece quando há algum arquivo recente
+    const rec: MenuEntry[] = recent.length
+      ? [{ label: 'Abrir recente', icon: <History size={14} />, submenu: recent.slice(0, 10).map((r): MenuEntry => ({ label: r.name, run: () => ed.openPath(r.path), disabled: r.exists === false })) }]
+      : [];
+    return MENUS[0].items.flatMap((it) => (it === RECENT ? rec : [it]));
   };
 
   return (

@@ -1,6 +1,6 @@
 // Camada por cima do desenho: seleção, alças, guias, nomes dos frames, medidas e caneta.
 import type { Canvas, CanvasKit, Paint as SkPaint, Paragraph } from 'canvaskit-wasm';
-import { apply, multiply, parseHex, rectCorners, gridBands, gridLines, startScreen, walk, type Mat, type Point, type SceneNode } from '@zaliel/core';
+import { apply, multiply, parseHex, rectCorners, gridBands, gridLines, startScreen, walk, type DocFeature, type Mat, type Point, type SceneNode } from '@zaliel/core';
 import { toSkMatrix } from '@zaliel/renderer';
 import type { CanvasHost } from './host';
 import { RULER } from './interaction';
@@ -135,25 +135,60 @@ export function drawOverlay(host: CanvasHost, canvas: Canvas, ck: CanvasKit): vo
     }
   }
 
+  // funcionalidades: com o foco numa, o que não faz parte dela fica apagado
+  const focus = ed.focusedFeature;
+  const featuresOf = new Map<string, DocFeature[]>();
+  // só as em andamento marcam as telas (e a em foco, mesmo entregue): as entregues e as arquivadas
+  // não acumulam bolinhas nas telas ao longo dos anos
+  for (const f of ed.features) {
+    if (f.status && f.status !== 'active' && f.id !== focus?.id) continue;
+    for (const id of f.nodes) featuresOf.set(id, [...(featuresOf.get(id) ?? []), f]);
+  }
+  if (focus) {
+    const veil = fill(ed.page.background.slice(0, 7), 0.8);
+    for (const n of ed.page.children) {
+      if (n.visible === false || focus.nodes.includes(n.id)) continue;
+      const q = quadOf(n.id);
+      if (q) poly(q, veil);
+    }
+  }
+
   // nomes dos frames do topo (a área de cada um fica guardada para dar para clicar nele)
   host.frameLabels = [];
   for (const n of ed.page.children) {
     if (n.visible === false || !('children' in n) || n.type === 'group' || n.type === 'boolean') continue;
     const q = quadOf(n.id);
     if (!q) continue;
+    // funcionalidades da tela, a em foco primeiro. A marca fica só no nome (fora do desenho):
+    // nada encosta na tela, para não parecer parte da interface.
+    const feats = [...(featuresOf.get(n.id) ?? [])].sort((a, b) => Number(b.id === focus?.id) - Number(a.id === focus?.id));
     const selected = ed.selection.includes(n.id);
     const comp = n.type === 'component' || n.type === 'component-set';
+    const inFocus = !!focus && feats[0]?.id === focus.id;
+    const dim = !!focus && !inFocus;
     const color = comp ? COMPONENT : selected ? SEL : darkBg ? '#a8a399' : '#7a746a';
     const name = n.type === 'component' ? `◇ ${n.name}` : n.type === 'component-set' ? `❖ ${n.name}` : n.name;
     const p = label(host, name, color, 11, selected ? 600 : 500);
     const maxW = Math.max(20, Math.hypot(q[1].x - q[0].x, q[1].y - q[0].y));
     if (maxW < 30) continue;
-    if (!n.locked) host.frameLabels.push({ id: n.id, x: q[0].x, y: q[0].y, width: Math.min(maxW, Math.ceil(p.getMaxIntrinsicWidth()) + 4), angle: n.rotation ?? 0 });
+    // a marca da funcionalidade é só uma bolinha pequena antes do nome, uma por funcionalidade
+    // (a em foco primeiro). Nada encosta na tela, para não parecer parte da interface.
+    const dots = dim ? [] : feats.slice(0, 4);
+    const dotW = dots.length ? dots.length * 8 + 3 : 0;
+    const nameW = Math.ceil(p.getMaxIntrinsicWidth());
+    if (!n.locked) host.frameLabels.push({ id: n.id, x: q[0].x, y: q[0].y, width: Math.min(maxW, nameW + 4 + dotW), angle: n.rotation ?? 0 });
     canvas.save();
     canvas.translate(q[0].x, q[0].y);
     canvas.rotate(((n.rotation ?? 0)), 0, 0);
     canvas.clipRect(ck.LTRBRect(0, -20, maxW, 0), ck.ClipOp.Intersect, true);
-    canvas.drawParagraph(p, 0, -17);
+    if (dim) {
+      // nome apagado junto com a tela
+      const faded = label(host, name, darkBg ? '#5d5a54' : '#b9b3a8', 11, 500);
+      canvas.drawParagraph(faded, 0, -17);
+    } else {
+      dots.forEach((f, k) => canvas.drawCircle(3 + k * 8, -10.5, 3, fill(f.color.slice(0, 7))));
+      canvas.drawParagraph(p, dotW, -17);
+    }
     canvas.restore();
   }
 

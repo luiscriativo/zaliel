@@ -6,6 +6,7 @@ import { Interaction, findResolved } from '../engine/interaction';
 import { Menu, type MenuEntry } from './Menu';
 import { keyLabel } from './commands';
 import { LAYER_MENU } from './LeftPanel';
+import { withFeatureMenu } from './Features';
 import { blobToBase64 } from '../editor';
 import { CommentLayer } from './Comments';
 
@@ -123,7 +124,7 @@ export function CanvasView({ ready }: { ready: boolean }) {
             const pasteHere: MenuEntry = { label: 'Colar aqui', icon: <ClipboardPaste size={14} />, run: () => void ed.paste(menu.at), kbd: keyLabel('Mod+V') };
             return menu.empty
               ? [pasteHere, '-', 'edit.selectAll', 'view.fit', '-', 'file.import', 'view.pixelGrid', 'view.comments']
-              : LAYER_MENU.flatMap((it) => (it === 'edit.paste' ? [pasteHere] : [it]));
+              : withFeatureMenu(LAYER_MENU.flatMap((it) => (it === 'edit.paste' ? [pasteHere] : [it])), ed);
           })()}
         />
       )}

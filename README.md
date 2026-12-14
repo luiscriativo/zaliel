@@ -43,6 +43,7 @@ O Zaliel é um editor de interfaces feito para quem não pode (ou não quer) usa
 - **Vários arquivos em abas** na mesma janela (Ctrl+Tab troca, arraste para reordenar, clique do meio fecha).
 - **Localizar e substituir** (Ctrl+F) em textos, nomes de camadas e textos de instâncias, numa página ou no arquivo todo.
 - **Comentários** no canvas (ferramenta C): conversas com respostas, resolver/reabrir e a lista de tudo na aba Comentários.
+- **Funcionalidades**: marque as telas e os componentes que fazem parte de um card (botão direito → *Marcar como parte de…*). Cada funcionalidade tem nome, cor e um código opcional, e passa por *em andamento → entregue → arquivada*. As em andamento marcam as telas com uma bolinha antes do nome; as entregues avisam quando uma tela muda ou é apagada depois da entrega; o **foco** apaga todo o resto, e o visualizador abre só o que é dela.
 - **Histórico de versões** dentro do próprio arquivo: versões com nome, versões automáticas ao salvar, restaurar ou abrir como cópia.
 - **Espelhar** na horizontal e na vertical (Shift+H, Shift+V) e **texto em caminho** (selecione um texto e uma forma).
 - **Exportação** em PNG, JPG, WebP (0,5× a 4×), SVG e PDF (uma página por frame), e **exportação de várias telas de uma vez** para uma pasta, com padrão de nomes (`{pagina}/{n} - {nome}`) e várias escalas.

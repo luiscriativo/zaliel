@@ -16,6 +16,7 @@ Um arquivo `.zal` é texto **UTF-8 com JSON indentado**. Ele abre em qualquer ed
 | `styles` | lista | Estilos de cor, texto e efeito (veja abaixo). Opcional. |
 | `libraries` | lista | Bibliotecas ligadas, com cópia dos componentes. |
 | `meta` | objeto | Livre. O editor preserva sem interpretar (útil para outras ferramentas). |
+| `features` | lista | Funcionalidades: grupos de telas e componentes (veja abaixo). Opcional. |
 | `comments` | lista | Comentários (veja abaixo). Opcional. |
 | `issues` | lista | Pendências para resolver depois (veja abaixo). Opcional. |
 | `versions` | lista | Histórico de versões (veja abaixo). Opcional. |
@@ -152,6 +153,25 @@ Um nó com `mask` não aparece: ele recorta as camadas acima dele no mesmo pai (
 
 Com `nodeId`, `x`/`y` são relativos ao canto da camada (o comentário acompanha a tela quando ela muda de lugar).
 
+## Funcionalidades
+
+Grupos de telas e componentes que são entregues juntos (um card, uma história):
+
+```json
+[{
+  "id": "f1", "name": "Reprocessar com Material Status", "color": "#7f77dd", "code": "PM-1234",
+  "nodes": ["frame-1", "frame-2", "componente-9"],
+  "status": "delivered", "createdAt": 1760000000000, "deliveredAt": 1760500000000,
+  "items": { "frame-1": { "name": "Simulação GDS", "hash": "9a1c03fe" }, "frame-2": { "name": "Reprocessar análise", "hash": "41d2b7aa" } }
+}]
+```
+
+- `nodes`: ids de telas (frames), componentes e conjuntos de variantes do topo de uma página. A mesma tela pode estar em várias. Como a ligação é pelo id, renomear ou mover a tela não desfaz a marcação.
+- `status`: `active` (em andamento, o padrão quando não vem), `delivered` (entregue) ou `archived` (arquivada). Só as em andamento marcam as telas no canvas. Só as arquivadas podem ser apagadas (apagar tira a marcação; as telas continuam no arquivo).
+- `items`: o nome de cada tela (para dizer qual era, se ela for apagada) e, depois da entrega, `hash`: a impressão digital do conteúdo, para avisar quando a tela muda. Ela não muda quando a tela só é movida no canvas, bloqueada ou trocada de página, e não depende da ordem das chaves no arquivo. Os componentes usados pela tela entram pelo id: editar o componente não conta como mudança da tela (o componente marcado na funcionalidade tem a própria impressão).
+- `code`: texto livre para achar a funcionalidade (o número do card, por exemplo). Não liga com nenhum outro sistema.
+- `color` (`#rrggbb`): a cor da bolinha antes do nome das telas, no canvas e no visualizador.
+
 ## Pendências
 
 O que ficou para resolver depois (criadas pela importação; somem quando resolvidas ou dispensadas):
@@ -223,7 +243,7 @@ Toda mudança passa por operações aplicadas pelo `Model` de `@zaliel/core`:
 { op: 'insert', parent, index, node }
 { op: 'remove', id }
 { op: 'move', id, parent, index }
-{ op: 'doc', key: 'variables', value: [...] }   // também 'styles' e 'comments'
+{ op: 'doc', key: 'variables', value: [...] }   // também 'styles', 'comments' e 'features'
 { op: 'asset', key, value }
 ```
 

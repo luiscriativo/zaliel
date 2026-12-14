@@ -1,9 +1,9 @@
 import { createContext, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import {
   ChevronRight, ChevronDown, Link2, Search, Sun, Moon, ZoomIn, ZoomOut, Maximize2, Eye, Frame, Type, Square, Circle, Component, Diamond, Spline, Group, Minus,
-  Copy, Download, Crosshair, Ruler, X, LayoutTemplate,
+  Copy, Download, Crosshair, Ruler, X, LayoutTemplate, Archive, ArrowLeft, TriangleAlert,
 } from 'lucide-react';
-import type { SceneNode, ContainerNode, TextNode } from '@zaliel/core';
+import { featureGroups, featuresOf, matchFeature, statusOf, type DocFeature, type SceneNode, type ContainerNode, type TextNode } from '@zaliel/core';
 import type { Viewer } from '../viewer';
 import type { Entry } from '../doc';
 import { copyText } from '../link';
@@ -150,6 +150,7 @@ function TopBar() {
           </select>
         </label>
       )}
+      {v.features.length > 0 && <FeaturePicker />}
       <div className="grow" />
       <span className="chip" data-tip="Aqui dá para ver, medir e copiar. Para mudar alguma coisa, peça a quem desenha as telas."><Eye size={13} /> Só leitura</span>
       <div className="zoom">
@@ -168,6 +169,105 @@ function TopBar() {
         <Link2 size={14} /> {v.selection ? (v.entry(v.selection)?.parent ? 'Copiar link da camada' : 'Copiar link da tela') : 'Copiar link da página'}
       </button>
     </header>
+  );
+}
+
+// ── Escolher a funcionalidade ─────────────────────────────────────────────────
+
+/** Quantas entregues aparecem antes de "Ver todas". */
+const RECENT = 8;
+
+/**
+ * Seletor de funcionalidade com busca: as em andamento e as entregues mais recentes à vista;
+ * as arquivadas ficam num canto, atrás de um link no fim (para consulta, sem misturar com as outras).
+ */
+function FeaturePicker() {
+  const v = useViewer();
+  const [open, setOpen] = useState(false);
+  const [q, setQ] = useState('');
+  const [view, setView] = useState<'main' | 'archived'>('main');
+  const [allDelivered, setAllDelivered] = useState(false);
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    const down = (e: PointerEvent) => !ref.current?.contains(e.target as Node) && setOpen(false);
+    const key = (e: KeyboardEvent) => e.key === 'Escape' && setOpen(false);
+    window.addEventListener('pointerdown', down, true);
+    window.addEventListener('keydown', key, true);
+    return () => {
+      window.removeEventListener('pointerdown', down, true);
+      window.removeEventListener('keydown', key, true);
+    };
+  }, [open]);
+  const cur = v.activeFeature;
+  const pick = (id: string | null) => {
+    v.setFeature(id);
+    setOpen(false);
+  };
+  const toggle = () => {
+    setOpen(!open);
+    setQ('');
+    setAllDelivered(false);
+    setView(cur && statusOf(cur) === 'archived' ? 'archived' : 'main');
+  };
+  const active = v.featuresBy('active').filter((f) => matchFeature(f, q));
+  const delivered = v.featuresBy('delivered').filter((f) => matchFeature(f, q));
+  const archived = v.featuresBy('archived').filter((f) => matchFeature(f, q));
+  const archivedTotal = v.featuresBy('archived').length;
+  const deliveredShown = q || allDelivered ? delivered : delivered.slice(0, RECENT);
+  const date = (t?: number) => (t ? new Date(t).toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit' }) : '');
+  const item = (f: DocFeature, extra?: string) => (
+    <button key={f.id} className={`fp-item ${cur?.id === f.id ? 'on' : ''}`} onClick={() => pick(f.id)}>
+      <i className="feature-dot" style={{ background: f.color }} />
+      <span className="fp-name">{f.code && <span className="fp-code">{f.code}</span>}{f.name}</span>
+      {extra && <span className="fp-extra">{extra}</span>}
+    </button>
+  );
+  return (
+    <div className="pick feature-pick" ref={ref}>
+      <span>Funcionalidade</span>
+      <button className={`fp-trigger ${open ? 'open' : ''}`} onClick={toggle} aria-haspopup="listbox" aria-expanded={open}>
+        {cur ? <i className="feature-dot" style={{ background: cur.color }} /> : null}
+        <span className="fp-name">{cur ? cur.name : 'Todas as telas'}</span>
+        {cur && statusOf(cur) === 'archived' && <span className="fp-extra">arquivada</span>}
+        <ChevronDown size={13} />
+      </button>
+      {open && (
+        <div className="fp-pop" role="listbox">
+          <label className="search">
+            <Search size={13} />
+            <input autoFocus value={q} onChange={(e) => setQ(e.target.value)} placeholder={view === 'archived' ? 'Procurar nas arquivadas' : 'Procurar funcionalidade'} spellCheck={false} />
+          </label>
+          <div className="fp-list">
+            {view === 'main' ? (
+              <>
+                {!q && <button className={`fp-item ${!cur ? 'on' : ''}`} onClick={() => pick(null)}><span className="fp-name">Todas as telas</span></button>}
+                {active.length > 0 && <div className="fp-head">Em andamento</div>}
+                {active.map((f) => item(f))}
+                {deliveredShown.length > 0 && <div className="fp-head">{q || allDelivered ? 'Entregues' : 'Entregues recentes'}</div>}
+                {deliveredShown.map((f) => item(f, date(f.deliveredAt)))}
+                {!q && !allDelivered && delivered.length > RECENT && (
+                  <button className="fp-more" onClick={() => setAllDelivered(true)}>Ver todas as {delivered.length} entregues…</button>
+                )}
+                {q && !active.length && !delivered.length && <p className="fp-none">Nenhuma em andamento ou entregue com esse nome.</p>}
+                {archivedTotal > 0 && (
+                  <button className="fp-archived" onClick={() => { setView('archived'); setQ(''); }}>
+                    <Archive size={12} /> Arquivadas ({archivedTotal})
+                  </button>
+                )}
+              </>
+            ) : (
+              <>
+                <button className="fp-back" onClick={() => { setView('main'); setQ(''); }}><ArrowLeft size={12} /> Voltar</button>
+                <div className="fp-head">Arquivadas</div>
+                {archived.map((f) => item(f, date(f.archivedAt)))}
+                {!archived.length && <p className="fp-none">{q ? 'Nenhuma arquivada com esse nome.' : 'Nenhuma arquivada.'}</p>}
+              </>
+            )}
+          </div>
+        </div>
+      )}
+    </div>
   );
 }
 
@@ -208,6 +308,54 @@ function LeftPanel() {
     else n.add(id);
     return n;
   });
+  const feature = v.activeFeature;
+  if (feature && v.doc) {
+    const groups = featureGroups(v.doc.doc, feature);
+    const changed = v.featureChanged.get(feature.id) ?? new Set<string>();
+    const total = groups.reduce((n, g) => n + g.screens.length + g.components.length, 0);
+    return (
+      <aside className="left">
+        <div className="panel-head">
+          <span className="feature-title"><i className="feature-dot" style={{ background: feature.color }} /> {feature.name}</span>
+          <span className="count">{total}</span>
+        </div>
+        {statusOf(feature) !== 'active' && (
+          <div className={`feature-status ${statusOf(feature)}`}>
+            {statusOf(feature) === 'archived' ? <Archive size={12} /> : null}
+            {statusOf(feature) === 'archived'
+              ? `Arquivada em ${new Date(feature.archivedAt ?? 0).toLocaleDateString('pt-BR')}: pode estar desatualizada.`
+              : `Entregue em ${new Date(feature.deliveredAt ?? 0).toLocaleDateString('pt-BR')}.`}
+            {changed.size > 0 && <span className="warn"><TriangleAlert size={11} /> {changed.size === 1 ? '1 tela mudou' : `${changed.size} telas mudaram`} depois da entrega</span>}
+          </div>
+        )}
+        <div className="tree" onPointerLeave={() => v.setHover(null)}>
+          {groups.map((g) => (
+            <div key={g.page.id}>
+              <button className={`feature-page ${g.page.id === v.pageId ? 'on' : ''}`} onClick={() => g.page.id !== v.pageId && v.showPage(g.page.id)} data-tip={g.page.id === v.pageId ? undefined : 'Abrir esta página'}>
+                {g.page.name}
+              </button>
+              {[...g.screens, ...g.components].map((n) => {
+                const e = g.page.id === v.pageId ? map.get(n.id) : undefined;
+                if (e) return <Row key={n.id} e={e} map={map} open={open} toggle={toggle} changed={changed.has(n.id)} />;
+                return (
+                  <div key={n.id} className="row screen" style={{ paddingLeft: 6 }} onClick={() => v.goTo(g.page.id, n.id)}>
+                    <span className="twisty none" />
+                    <span className="ico"><TypeIcon n={n} size={12} /></span>
+                    <span className="name">{n.name || TYPE_LABEL[n.type]}</span>
+                    {changed.has(n.id) && <span className="row-changed" data-tip="Mudou depois da entrega"><TriangleAlert size={11} /></span>}
+                  </div>
+                );
+              })}
+            </div>
+          ))}
+        </div>
+        <div className="hint">
+          Só o que faz parte desta funcionalidade. O link copiado já abre nela.{' '}
+          <button className="link" onClick={() => v.setFeature(null)}>Ver todas as telas</button>
+        </div>
+      </aside>
+    );
+  }
   return (
     <aside className="left">
       <div className="panel-head">
@@ -230,7 +378,7 @@ function LeftPanel() {
   );
 }
 
-function Row({ e, map, open, toggle }: { e: Entry; map: Map<string, Entry>; open: Set<string>; toggle: (id: string) => void }) {
+function Row({ e, map, open, toggle, changed }: { e: Entry; map: Map<string, Entry>; open: Set<string>; toggle: (id: string) => void; changed?: boolean }) {
   const v = useContext(ViewerContext);
   const isOpen = open.has(e.id);
   const kids = e.children;
@@ -251,6 +399,8 @@ function Row({ e, map, open, toggle }: { e: Entry; map: Map<string, Entry>; open
         </button>
         <span className="ico"><TypeIcon n={e.node} size={12} /></span>
         <span className="name">{e.node.name || TYPE_LABEL[e.node.type]}</span>
+        {changed && <span className="row-changed" data-tip="Mudou depois da entrega"><TriangleAlert size={11} /></span>}
+        {screen && v.doc && featuresOf(v.doc.doc, e.id).filter((f) => statusOf(f) === 'active').map((f) => <i key={f.id} className="feature-dot" style={{ background: f.color }} title={f.name} />)}
         <button className="row-link" onClick={(ev) => { ev.stopPropagation(); copyLink(v, e.id); }} aria-label="Copiar link" data-tip="Copiar link">
           <Link2 size={12} />
         </button>

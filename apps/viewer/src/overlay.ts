@@ -1,6 +1,6 @@
 // Desenho por cima do canvas (2D): nome das telas, contorno do que está sob o mouse,
 // a seleção com o tamanho e as distâncias até a camada sob o mouse (como as réguas do Figma).
-import { parseHex, type Rect } from '@zaliel/core';
+import { featuresOf, parseHex, type Rect } from '@zaliel/core';
 import type { Viewer } from './viewer';
 
 const SEL = '#b5822f';
@@ -32,6 +32,23 @@ export function drawOverlay(v: Viewer, ctx: CanvasRenderingContext2D): void {
   const sel = v.entry(v.selection);
   const hov = v.entry(v.hover);
 
+  // funcionalidade escolhida: o que não é dela fica apagado e as telas dela ganham o contorno na cor
+  const feature = v.activeFeature;
+  const doc = v.doc?.doc;
+  if (feature) {
+    for (const e of map.values()) {
+      if (e.parent) continue;
+      // nada é desenhado em cima das telas da funcionalidade (para não parecer parte da interface):
+      // só o resto fica apagado, e a marca vai no nome
+      if (feature.nodes.includes(e.id)) continue;
+      const r = toScreen(e.bounds);
+      ctx.fillStyle = (v.page?.background ?? '#ffffff').slice(0, 7);
+      ctx.globalAlpha = 0.8;
+      ctx.fillRect(r.x, r.y, r.width, r.height);
+      ctx.globalAlpha = 1;
+    }
+  }
+
   // nome das telas, com contraste sobre o fundo da página (não o tema da interface)
   const bg = parseHex(v.page?.background ?? '#ffffff');
   const darkBg = 0.299 * bg.r + 0.587 * bg.g + 0.114 * bg.b < 0.5;
@@ -45,13 +62,29 @@ export function drawOverlay(v: Viewer, ctx: CanvasRenderingContext2D): void {
     if (r.x > v.width || r.y > v.height + 20 || r.x + r.width < 0 || r.y + r.height < -20 || r.width < 24) continue;
     const name = e.node.name || 'Tela';
     let text = name;
-    const max = Math.max(20, r.width);
+    // funcionalidades da tela: bolinha antes do nome (a escolhida, ou a primeira)
+    // só as em andamento marcam as telas (e a escolhida, mesmo entregue ou arquivada)
+    const feats = doc ? featuresOf(doc, e.id).filter((f) => !f.status || f.status === 'active' || f.id === feature?.id) : [];
+    const off = !!feature && !feature.nodes.includes(e.id);
+    // uma bolinha por funcionalidade (a escolhida primeiro)
+    const marks = off ? [] : [...feats].sort((a, b) => Number(b.id === feature?.id) - Number(a.id === feature?.id)).slice(0, 4);
+    const dotW = marks.length ? marks.length * 8 + 3 : 0;
+    const max = Math.max(20, r.width - dotW);
     while (text.length > 1 && ctx.measureText(text).width > max) text = text.slice(0, -2);
     if (text !== name) text = `${text.slice(0, -1)}…`;
     const active = sel?.screen === e.id || hov?.id === e.id;
-    ctx.fillStyle = active ? SEL : darkBg ? '#a8a399' : '#6b655b';
-    ctx.fillText(text, r.x, r.y - 7);
-    v.labels.push({ id: e.id, x: r.x, y: r.y - 20, width: Math.min(max, ctx.measureText(text).width), height: 18 });
+    if (marks.length) {
+      // bolinha pequena antes do nome: marca sem chamar mais atenção que ele
+      marks.forEach((f, k) => {
+        ctx.fillStyle = f.color.slice(0, 7);
+        ctx.beginPath();
+        ctx.arc(r.x + 3 + k * 8, r.y - 10.5, 3, 0, Math.PI * 2);
+        ctx.fill();
+      });
+    }
+    ctx.fillStyle = active ? SEL : off ? (darkBg ? '#5d5a54' : '#b9b3a8') : darkBg ? '#a8a399' : '#6b655b';
+    ctx.fillText(text, r.x + dotW, r.y - 7);
+    v.labels.push({ id: e.id, x: r.x, y: r.y - 20, width: Math.min(max, ctx.measureText(text).width) + dotW, height: 18 });
   }
 
   // camada sob o mouse
