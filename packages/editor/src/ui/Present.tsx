@@ -1,7 +1,7 @@
 // Modo de apresentação do protótipo: mostra uma tela por vez, em tela cheia, e segue as interações
 // (clique, hover, pressionar, arrastar, entrar/sair com o mouse, tempo). As variáveis têm um estado próprio,
 // que começa com os valores do modo atual e some ao sair. Tudo desenhado pelo mesmo motor do canvas.
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { Component, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { ArrowLeft, RotateCcw, X } from 'lucide-react';
 import { applyStates, hotspots, screens, startScreen, overlayRect, OVERLAY_BACKGROUND, type SceneNode, type Hotspot, type Interaction } from '@zaliel/core';
 import { useEditor, isMac } from './hooks';
@@ -186,7 +186,36 @@ function useDelays(ed: Editor, spots: Hotspot[], origin: { x: number; y: number 
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 }
 
+/**
+ * Se a apresentação quebrar (um dado do arquivo que ela não esperava), sai dela com um aviso
+ * em vez de deixar a janela inteira preta.
+ */
+class PresentGuard extends Component<{ ed: Editor; children: ReactNode }, { failed: boolean }> {
+  state = { failed: false };
+  static getDerivedStateFromError() {
+    return { failed: true };
+  }
+  componentDidCatch(err: unknown) {
+    console.error('Erro na apresentação:', err);
+    const { ed } = this.props;
+    ed.stopPresenting();
+    ed.toast('error', 'A apresentação encontrou um erro e foi fechada.', { detail: err instanceof Error ? err.message : String(err) });
+  }
+  render() {
+    return this.state.failed ? null : this.props.children;
+  }
+}
+
 export function Presentation() {
+  const ed = useEditor('ui');
+  return (
+    <PresentGuard ed={ed}>
+      <PresentationView />
+    </PresentGuard>
+  );
+}
+
+function PresentationView() {
   const ed = useEditor('ui', 'doc');
   const p = ed.presenting;
   const [view, setView] = useState({ w: window.innerWidth, h: window.innerHeight });

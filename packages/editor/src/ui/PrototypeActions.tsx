@@ -8,6 +8,8 @@ import {
   findVariable,
   TRANSITIONS,
   OVERLAY_POSITIONS,
+  isOverlayPoint,
+  type OverlayPosition,
   OVERLAY_BACKGROUND,
   ACTION_OPTIONS,
   type ContainerNode,
@@ -42,6 +44,10 @@ export interface StepContext {
 
 /** Condições dentro de condições: até onde o painel deixa aninhar. */
 const MAX_DEPTH = 2;
+
+/** Opção do seletor para a sobreposição num ponto fixo {x, y} da tela. */
+const POINT = 'point' as const;
+const POSITION_OPTIONS: { value: OverlayPosition | typeof POINT; label: string }[] = [...OVERLAY_POSITIONS, { value: POINT, label: 'Ponto fixo na tela' }];
 
 const TYPE_NAMES: Record<VariableType, string> = { boolean: 'sim/não', number: 'número', string: 'texto', color: 'cor' };
 
@@ -132,8 +138,19 @@ export function StepFields({ step, onChange, c, depth = 0 }: { step: Interaction
         <>
           <div className="row" style={row}>
             <span className="label" style={lab}>Posição</span>
-            <Select className="grow" value={ov.position ?? 'center'} options={OVERLAY_POSITIONS} onChange={(v) => patch({ overlay: { ...ov, position: v, ...(v === 'manual' ? { offset: ov.offset ?? { x: 0, y: 0 } } : {}) } })} />
+            <Select
+              className="grow"
+              value={isOverlayPoint(ov.position) ? POINT : (ov.position ?? 'center')}
+              options={POSITION_OPTIONS}
+              onChange={(v) => patch({ overlay: { ...ov, position: v === POINT ? (isOverlayPoint(ov.position) ? ov.position : { x: 0, y: 0 }) : v, ...(v === 'manual' ? { offset: ov.offset ?? { x: 0, y: 0 } } : {}) } })}
+            />
           </div>
+          {isOverlayPoint(ov.position) && (
+            <div className="grid2" style={row}>
+              <NumberField lead="X" title="Distância da borda esquerda da tela" value={ov.position.x} onChange={(v, o) => patch({ overlay: { ...ov, position: { x: v, y: isOverlayPoint(ov.position) ? ov.position.y : 0 } } }, o.merge)} />
+              <NumberField lead="Y" title="Distância do topo da tela" value={ov.position.y} onChange={(v, o) => patch({ overlay: { ...ov, position: { x: isOverlayPoint(ov.position) ? ov.position.x : 0, y: v } } }, o.merge)} />
+            </div>
+          )}
           {ov.position === 'manual' && (
             <div className="grid2" style={row}>
               <NumberField lead="X" title="Distância horizontal do canto de quem abriu" value={ov.offset?.x ?? 0} onChange={(v, o) => patch({ overlay: { ...ov, offset: { x: v, y: ov.offset?.y ?? 0 } } }, o.merge)} />

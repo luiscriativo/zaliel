@@ -1,5 +1,5 @@
 // Protótipo: ligações entre frames ao clicar e o que o modo de apresentação precisa.
-import type { Expr, Interaction, InteractionStep, OverlayPosition, Page, SceneNode, VariableValue } from './types';
+import type { Expr, Interaction, InteractionStep, OverlayPoint, OverlayPosition, Page, SceneNode, VariableValue } from './types';
 import { apply, boundsOf, clone, multiply, nodeMatrix, rectCorners, IDENTITY, type Mat, type Rect } from './util';
 import { findVariant, variantAxes, type FindComponent } from './components';
 import { layoutNode, type LayoutContext } from './layout';
@@ -53,12 +53,22 @@ export const OVERLAY_POSITIONS: { value: OverlayPosition; label: string }[] = [
 /** Fundo padrão atrás de uma sobreposição (preto a 40%). */
 export const OVERLAY_BACKGROUND = '#00000066';
 
+/** Ponto fixo {x, y} com números válidos. */
+export function isOverlayPoint(p: unknown): p is OverlayPoint {
+  if (!p || typeof p !== 'object') return false;
+  const { x, y } = p as { x?: unknown; y?: unknown };
+  return typeof x === 'number' && typeof y === 'number' && Number.isFinite(x) && Number.isFinite(y);
+}
+
 /**
  * Onde fica uma sobreposição de `w`×`h` dentro de uma tela de `sw`×`sh`.
  * "manual": no ponto `anchor` (canto da camada que abriu + deslocamento escolhido).
+ * Ponto {x, y}: naquele lugar da tela, sem passar da borda. Posição desconhecida: no centro.
  */
-export function overlayRect(sw: number, sh: number, w: number, h: number, position: OverlayPosition = 'center', anchor?: { x: number; y: number }): Rect {
+export function overlayRect(sw: number, sh: number, w: number, h: number, position: OverlayPosition | OverlayPoint = 'center', anchor?: { x: number; y: number }): Rect {
+  if (isOverlayPoint(position)) return { x: Math.max(0, Math.min(position.x, sw - w)), y: Math.max(0, Math.min(position.y, sh - h)), width: w, height: h };
   if (position === 'manual') return { x: anchor?.x ?? (sw - w) / 2, y: anchor?.y ?? (sh - h) / 2, width: w, height: h };
+  if (typeof position !== 'string' || !OVERLAY_POSITIONS.some((o) => o.value === position)) position = 'center';
   const cx = (sw - w) / 2, cy = (sh - h) / 2;
   const x = position.includes('left') ? 0 : position.includes('right') ? sw - w : cx;
   const y = position.startsWith('top') ? 0 : position.startsWith('bottom') ? sh - h : cy;

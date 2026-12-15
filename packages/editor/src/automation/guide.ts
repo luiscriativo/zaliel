@@ -81,7 +81,7 @@ const ICONS = `# Icons, logos and illustrations
 const PROTOTYPE = `# Prototype
 
 - Link a layer to a screen: in a create/update use link: {to:"screenRef", action:"navigate", transition:"slide-left"} (transitions: instant, dissolve, slide-left, slide-right, slide-up, slide-down).
-- Modals/menus/sheets: put the modal as its own top-level frame and link with action "overlay" (position: center|bottom|top|..., background:"#00000066", closeOutside:true). Inside it, a close button with action "close". "back" returns to the previous screen.
+- Modals/menus/sheets: put the modal as its own top-level frame and link with action "overlay" (position: center|bottom|top|... or a fixed point {x, y} of the screen for dropdowns and menus next to what opened them, background:"#00000066", closeOutside:true). Inside it, a close button with action "close". "back" returns to the previous screen.
 - Set the starting screen with pages action "set_flow_start".`;
 
 const VARIABLES = `# Variables and styles

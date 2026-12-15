@@ -10,6 +10,10 @@ describe('sobreposições do protótipo', () => {
     expect(overlayRect(400, 800, 300, 200, 'bottom')).toEqual({ x: 50, y: 600, width: 300, height: 200 });
     expect(overlayRect(400, 800, 100, 100, 'top-right')).toEqual({ x: 300, y: 0, width: 100, height: 100 });
     expect(overlayRect(400, 800, 100, 100, 'left')).toEqual({ x: 0, y: 350, width: 100, height: 100 });
+    // ponto fixo {x, y} da tela (sem passar da borda) e posição desconhecida
+    expect(overlayRect(400, 800, 100, 100, { x: 120, y: 700 })).toEqual({ x: 120, y: 700, width: 100, height: 100 });
+    expect(overlayRect(400, 800, 100, 100, { x: 390, y: 790 })).toEqual({ x: 300, y: 700, width: 100, height: 100 });
+    expect(overlayRect(400, 800, 100, 100, 'meio' as never)).toEqual({ x: 150, y: 350, width: 100, height: 100 });
   });
 
   it('ligações de sobreposição aparecem no canvas', () => {

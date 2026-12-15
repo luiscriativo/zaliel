@@ -286,6 +286,12 @@ export type Transition = 'instant' | 'dissolve' | 'slide-left' | 'slide-right' |
 
 export type OverlayPosition = 'center' | 'top' | 'bottom' | 'left' | 'right' | 'top-left' | 'top-right' | 'bottom-left' | 'bottom-right' | 'manual';
 
+/** Sobreposição num ponto fixo da tela: canto superior esquerdo, em px do frame. */
+export interface OverlayPoint {
+  x: number;
+  y: number;
+}
+
 /**
  * Quando a interação acontece. click: ao clicar · hover: enquanto o mouse está em cima (desfaz ao sair) ·
  * press: enquanto o botão está apertado (desfaz ao soltar) · mouse-enter / mouse-leave: ao entrar / sair com o mouse ·
@@ -327,7 +333,8 @@ export interface Interaction {
   duration?: number;
   /** Como a sobreposição aparece (com action "overlay" e "swap-overlay"). */
   overlay?: {
-    position?: OverlayPosition;
+    /** Nome da posição, ou um ponto fixo {x, y} da tela. */
+    position?: OverlayPosition | OverlayPoint;
     /** Posição "manual": deslocamento em relação ao canto da camada que abriu a sobreposição. */
     offset?: { x: number; y: number };
     /** Cor do fundo atrás da sobreposição (#rrggbbaa). Vazio = sem fundo. */

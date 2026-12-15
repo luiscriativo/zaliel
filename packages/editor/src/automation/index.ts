@@ -557,7 +557,7 @@ export function createAutomation(ed: Editor) {
       }
       case 'link': {
         const from = ids(op.from ?? op.id);
-        const it = conv.interaction({ to: op.to as string, action: op.action as string, transition: op.transition as string, duration: op.duration as number, position: op.position as string, background: op.background as string, closeOutside: op.closeOutside as boolean });
+        const it = conv.interaction({ to: op.to as string, action: op.action as string, transition: op.transition as string, duration: op.duration as number, position: op.position as string | { x: number; y: number }, background: op.background as string, closeOutside: op.closeOutside as boolean });
         ed.run('Protótipo', from.map((id) => ({ op: 'set', id, key: 'interactions', value: [it] }) as Op));
         return { ok: true };
       }
@@ -1128,7 +1128,7 @@ export function createAutomation(ed: Editor) {
 - slot {id|ids, preferred?: [component names], description?, min?, max?, name?, ref?} — a frame (or layers) INSIDE a component becomes a slot: a free area each instance fills with its own content without detaching
 - fill_slot {instance, slot: slot name, node|nodes: [NodeSpec], append?} — put content in an instance's slot (replaces the default content unless append: true); reset_slot {instance, slot}
 - boolean {ids, operation: union|subtract|intersect|exclude, ref?}; flatten {ids, ref?}; reorder {id, where: front|back|forward|backward}
-- link {from, to, action: navigate|overlay|back|close, transition?, position?}
+- link {from, to, action: navigate|overlay|back|close, transition?, position? (name or {x, y} point in the screen)}
 ${NODE_HELP}`,
       inputSchema: obj({ operations: arr({ type: 'object' }, 'Operations to run in order'), label: str('Name of the undo step') }, ['operations']),
       annotations: { destructiveHint: false },

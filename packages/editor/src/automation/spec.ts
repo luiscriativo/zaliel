@@ -43,6 +43,8 @@ import {
   type SlotDef,
   componentSlots,
   createSlotHolder,
+  OVERLAY_POSITIONS,
+  isOverlayPoint,
 } from '@zaliel/core';
 import type { Editor } from '../editor';
 // montagem de SVG fica em outro arquivo (precisa do DOMParser e do Skia)
@@ -126,7 +128,7 @@ export interface NodeSpec {
   /** Instância: conteúdo de cada slot pelo nome do slot (as camadas tomam o lugar do conteúdo padrão). */
   slots?: Record<string, NodeSpec[]>;
   // protótipo
-  link?: { to?: string; action?: string; transition?: string; duration?: number; position?: string; background?: string; closeOutside?: boolean };
+  link?: { to?: string; action?: string; transition?: string; duration?: number; position?: string | { x: number; y: number }; background?: string; closeOutside?: boolean };
   meta?: Record<string, unknown>;
   children?: NodeSpec[];
 }
@@ -1178,13 +1180,20 @@ export class Converter {
     const action = (link.action ?? 'navigate') as Interaction['action'];
     if (!['navigate', 'overlay', 'back', 'close'].includes(action)) throw new SpecError(`ação de protótipo inválida: ${action}`);
     const target = action === 'navigate' || action === 'overlay' ? this.ctx.id(link.to) : undefined;
+    // posição pelo nome (center, top-right…) ou um ponto fixo {x, y} da tela
+    const raw = (link.position ?? 'center') as unknown;
+    const pt = raw && typeof raw === 'object' ? { x: Number((raw as { x?: unknown }).x), y: Number((raw as { y?: unknown }).y) } : null;
+    const position = pt ?? raw;
+    if (action === 'overlay' && !isOverlayPoint(position) && (typeof position !== 'string' || !OVERLAY_POSITIONS.some((o) => o.value === position))) {
+      throw new SpecError(`posição de sobreposição inválida: ${JSON.stringify(raw)} — use ${OVERLAY_POSITIONS.map((o) => o.value).join(', ')} ou um ponto {x, y} da tela`);
+    }
     return {
       trigger: 'click',
       action,
       ...(target ? { target } : {}),
       transition: (link.transition ?? (action === 'overlay' ? 'dissolve' : 'instant')) as Interaction['transition'],
       duration: link.duration ?? 250,
-      ...(action === 'overlay' ? { overlay: { position: (link.position ?? 'center') as NonNullable<Interaction['overlay']>['position'], ...(link.background !== undefined ? { background: parseColor(link.background) ?? '' } : {}), closeOutside: link.closeOutside !== false } } : {}),
+      ...(action === 'overlay' ? { overlay: { position: position as NonNullable<Interaction['overlay']>['position'], ...(link.background !== undefined ? { background: parseColor(link.background) ?? '' } : {}), closeOutside: link.closeOutside !== false } } : {}),
     };
   }
 }
