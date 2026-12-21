@@ -70,6 +70,10 @@ export function App({ assets }: { assets: HostAssets }) {
   useEffect(() => {
     const offs = [
       ed.platform.on('open-path', (path) => ed.openPath(path)),
+      // a atualização terminou com a janela dela fechada: avisa, e quem decide reiniciar é o usuário
+      ed.platform.on('update', (st) => {
+        if (st.state === 'downloaded' && ed.dialog !== 'updates') ed.toast('success', `O Zaliel ${st.version} está pronto para instalar.`, { action: { label: 'Reiniciar…', run: () => ed.openDialog('updates') } });
+      }),
       ed.platform.on('close-requested', async () => {
         if (await ed.confirmCloseAll()) ed.platform.confirmClose();
       }),

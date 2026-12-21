@@ -525,6 +525,8 @@ function registerIpc() {
   ipcMain.handle('update:check', () => updater.check());
   ipcMain.handle('update:download', () => updater.download());
   ipcMain.handle('update:install', () => {
+    // só a janela que pediu perguntou sobre o que não foi salvo: as outras precisam ser fechadas antes
+    if (BrowserWindow.getAllWindows().length > 1) return { ok: false, reason: 'windows' };
     for (const w of BrowserWindow.getAllWindows()) {
       const st = state.get(w);
       if (st) st.allowClose = true;

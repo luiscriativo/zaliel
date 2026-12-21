@@ -230,7 +230,7 @@ jobs:
             echo "| **Linux** x64 | [AppImage]($R/$A-$V-linux-x86_64.AppImage) · [.deb]($R/$A-$V-linux-amd64.deb) · [.rpm]($R/$A-$V-linux-x86_64.rpm) |"
             echo "| **Linux** ARM | [AppImage]($R/$A-$V-linux-arm64.AppImage) · [.deb]($R/$A-$V-linux-arm64.deb) · [.rpm]($R/$A-$V-linux-aarch64.rpm) |"
             echo
-            echo "**Já usa o $A?** Em **Ajuda → Verificar atualizações** o app encontra esta versão (ele nunca se conecta sozinho): no Windows (e no AppImage) ela é baixada e instalada pelo próprio app; no Mac e nos pacotes .deb/.rpm abre esta página."
+            echo "**Já usa o $A?** Em **Ajuda → Verificar atualizações** o app encontra esta versão (ele nunca se conecta sozinho): no Windows, no Mac e no AppImage ela é baixada e instalada pelo próprio app (no Mac, a partir da 0.1.8); no Windows portátil e nos pacotes .deb/.rpm abre esta página."
             echo
             echo "macOS: o app não é notarizado — na primeira vez, clique com o botão direito → **Abrir**. Windows: o SmartScreen pode pedir confirmação (**Mais informações → Executar assim mesmo**). Somas SHA-256: \`SHA256SUMS.txt\`."
             echo

@@ -162,6 +162,14 @@ function UpdatesDialog({ onClose }: { onClose: () => void }) {
   const mb = (b?: number) => (b ? (b / 1048576).toFixed(1).replace('.', ',') : '0');
   let body: ReactNode;
   let action: ReactNode = <button className="btn primary" onClick={() => ed.platform.update.check()}><RefreshCw size={13} /> Verificar agora</button>;
+  let later = 'Fechar';
+  const restart = async () => {
+    if (!(await ed.confirmCloseAll())) return;
+    const r = await ed.platform.update.install();
+    if (r.ok) return;
+    if (r.reason === 'windows') ed.toast('info', 'Feche as outras janelas do Zaliel para reiniciar e atualizar.');
+    else ed.toast('error', 'Não foi possível instalar a atualização.', { detail: 'Verifique as atualizações de novo ou baixe pela página da versão.' });
+  };
   switch (st.state) {
     case 'dev':
       body = 'Esta é uma versão de desenvolvimento — não há o que atualizar.';
@@ -172,8 +180,9 @@ function UpdatesDialog({ onClose }: { onClose: () => void }) {
       action = <button className="btn primary" disabled><RefreshCw size={13} className="spin" /> Verificando…</button>;
       break;
     case 'available':
-      body = <>A versão <strong>{st.version}</strong> está disponível (você usa a {st.current}).{st.manual ? ' Neste sistema, a instalação é feita pelo arquivo baixado do site.' : ''}</>;
-      action = <button className="btn primary" onClick={() => ed.platform.update.download()}><Download size={13} /> {st.manual ? 'Abrir página da versão' : 'Baixar atualização'}</button>;
+      body = <>A versão <strong>{st.version}</strong> está disponível (você usa a {st.current}).{st.manual ? ' Nesta instalação, a atualização é feita pelo arquivo baixado do site.' : ' Quer atualizar agora?'}</>;
+      action = <button className="btn primary" onClick={() => ed.platform.update.download()}><Download size={13} /> {st.manual ? 'Abrir página da versão' : 'Atualizar'}</button>;
+      later = 'Agora não';
       break;
     case 'downloading':
       body = (
@@ -185,9 +194,20 @@ function UpdatesDialog({ onClose }: { onClose: () => void }) {
       );
       action = null;
       break;
+    case 'installing':
+      body = (
+        <>
+          Preparando a versão {st.version}…
+          <div className="progress" style={{ margin: '10px 0 4px' }}><i style={{ width: '100%' }} /></div>
+          <span className="muted">Falta pouco.</span>
+        </>
+      );
+      action = null;
+      break;
     case 'downloaded':
-      body = <>A versão {st.version} está pronta. Ela será instalada ao reiniciar — ou quando você fechar o Zaliel.</>;
-      action = <button className="btn primary" onClick={async () => (await ed.confirmCloseAll()) && ed.platform.update.install()}>Reiniciar e instalar</button>;
+      body = <>A versão {st.version} está pronta. Quer reiniciar o Zaliel agora? Se preferir depois, ela entra quando você fechar o app.</>;
+      action = <button className="btn primary" onClick={restart}>Reiniciar agora</button>;
+      later = 'Depois';
       break;
     case 'not-available':
       body = <><CheckCircle2 size={14} style={{ color: 'var(--success)', verticalAlign: -2 }} /> Você está na versão mais recente (v{st.current}){st.checkedAt ? ` · verificado ${timeAgo(st.checkedAt)}` : ''}.</>;
@@ -200,7 +220,7 @@ function UpdatesDialog({ onClose }: { onClose: () => void }) {
       body = 'O Zaliel nunca se conecta à internet sozinho. Clique abaixo para consultar se há uma versão nova — essa é a única conexão que o aplicativo faz.';
   }
   return (
-    <Dialog title="Atualizações" onClose={onClose} footer={<><button className="btn ghost" onClick={onClose}>Fechar</button>{action}</>}>
+    <Dialog title="Atualizações" onClose={onClose} footer={<><button className="btn ghost" onClick={onClose}>{later}</button>{action}</>}>
       <div className="muted" style={{ marginBottom: 10 }}>Zaliel v{st.current}</div>
       <div style={{ lineHeight: 1.6, color: 'var(--text)' }}>{body}</div>
     </Dialog>

@@ -17,7 +17,7 @@ export interface ImportedImage {
 }
 
 export interface UpdateStatus {
-  state: 'dev' | 'idle' | 'checking' | 'available' | 'not-available' | 'downloading' | 'downloaded' | 'error';
+  state: 'dev' | 'idle' | 'checking' | 'available' | 'not-available' | 'downloading' | 'installing' | 'downloaded' | 'error';
   current: string;
   version: string | null;
   percent: number;
@@ -188,6 +188,6 @@ export interface Platform {
     status(): Promise<UpdateStatus>;
     check(): Promise<UpdateStatus>;
     download(): Promise<UpdateStatus>;
-    install(): Promise<{ ok: boolean }>;
+    install(): Promise<{ ok: boolean; reason?: 'windows' }>;
   };
 }

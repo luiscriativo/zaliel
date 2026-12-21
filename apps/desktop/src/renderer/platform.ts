@@ -56,7 +56,7 @@ export async function createPlatform(): Promise<Platform> {
       status: z.update.status as () => Promise<UpdateStatus>,
       check: z.update.check as () => Promise<UpdateStatus>,
       download: z.update.download as () => Promise<UpdateStatus>,
-      install: z.update.install as () => Promise<{ ok: boolean }>,
+      install: z.update.install as () => Promise<{ ok: boolean; reason?: 'windows' }>,
     },
   };
 }

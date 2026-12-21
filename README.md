@@ -114,8 +114,8 @@ O Zaliel nunca se conecta sozinho. Em **Ajuda → Verificar atualizações**:
 
 | Instalação | Comportamento |
 |---|---|
-| Windows (instalador) e Linux AppImage | Baixa dentro do app (com progresso) e instala ao reiniciar. |
-| macOS, Windows portátil, Linux .deb/.rpm | Abre a página da versão para baixar. |
+| Windows (instalador), macOS e Linux AppImage | Pergunta se quer atualizar, baixa dentro do app (com progresso) e instala sozinho ao reiniciar — também só depois de perguntar. |
+| Windows portátil, Linux .deb/.rpm e macOS aberto direto do `.dmg` | Abre a página da versão para baixar. |
 
 ## Publicar uma versão
 
